@@ -12,8 +12,9 @@ jobs:
           python-version: "3.11"
           cache: pip
       - name: Installer l'API depuis son verrou et les outils de test
+        # torch==X+cpu n'existe que sur l'index CPU de PyTorch (comme le Dockerfile)
         run: |
-          pip install -r requirements.lock
+          pip install -r requirements.lock --extra-index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[dev]"
       - name: Verifier
         run: make check
