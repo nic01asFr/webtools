@@ -18,6 +18,7 @@
   ],
   "fr": {
     "titre": "webtools — extraction et recherche web pour agents IA",
+    "description": "Service d’extraction de contenu web et de recherche sourcée : une API REST (FastAPI) et un serveur MCP qui l’appelle.",
     "pitch": "Une API qui permet à un agent IA d’extraire le contenu d’une page, d’analyser une image et de faire des recherches web, du simple résultat au rapport sourcé.",
     "pourQui": "qui veut donner à un agent IA l’accès au contenu du web : lire une page, analyser une image, chercher et rédiger une synthèse sourcée.",
     "comment": [
@@ -65,6 +66,7 @@
   },
   "en": {
     "titre": "webtools — web extraction and search for AI agents",
+    "description": "Web content extraction and sourced search service: a REST API (FastAPI) and an MCP server that calls it.",
     "pitch": "An API that lets an AI agent extract a page’s content, analyse an image and search the web, from a simple result to a sourced report.",
     "pourQui": "anyone who wants to give an AI agent access to the web: read a page, analyse an image, search and write a sourced summary.",
     "comment": [
