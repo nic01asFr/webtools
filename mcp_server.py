@@ -193,6 +193,21 @@ class PersistentOAuthProvider(InMemoryOAuthProvider):
         except OSError as exc:
             logger.error("Persistance de l'etat OAuth impossible : %s", exc)
 
+    async def load_access_token(self, token: str) -> Any:
+        """Accepte aussi la cle d'acces partagee comme jeton bearer fixe.
+
+        Les clients qui ne savent pas conduire le flux OAuth (fichier de
+        configuration MCP avec un en-tete Authorization) presentent la cle
+        d'acces ; les clients OAuth gardent leurs jetons delivres. La cle
+        donne le meme acces que le flux OAuth, qui l'exige deja au formulaire
+        d'autorisation. Comparaison a temps constant.
+        """
+        if token and hmac.compare_digest(token.encode(), MCP_ACCESS_KEY.encode()):
+            from mcp.server.auth.provider import AccessToken
+
+            return AccessToken(token=token, client_id="jeton-fixe", scopes=[], expires_at=None)
+        return await super().load_access_token(token)
+
     async def register_client(self, client_info: Any) -> None:
         await super().register_client(client_info)
         self._save_state()

@@ -95,3 +95,23 @@ def test_etat_illisible_n_empeche_pas_le_demarrage(tmp_path: Path) -> None:
     path.write_text("{pas du json", encoding="utf-8")
     provider = _provider(path)
     assert provider.clients == {}
+
+
+async def test_cle_d_acces_acceptee_comme_jeton_fixe(tmp_path: Path) -> None:
+    """La cle partagee est un jeton bearer valide ; tout autre jeton inconnu est refuse."""
+    provider = _provider(tmp_path / "oauth_state.json")
+
+    fixe = await provider.load_access_token(os.environ["MCP_ACCESS_TOKEN"])
+    assert fixe is not None
+    assert fixe.expires_at is None
+
+    assert await provider.load_access_token("pas-le-bon-jeton") is None
+    assert await provider.load_access_token("") is None
+
+
+async def test_jeton_oauth_delivre_reste_accepte(tmp_path: Path) -> None:
+    """Le jeton fixe n'enleve rien au flux OAuth : un jeton delivre passe toujours."""
+    provider = _provider(tmp_path / "oauth_state.json")
+    access, _refresh = await _connect(provider)
+
+    assert await provider.load_access_token(access) is not None
