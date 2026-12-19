@@ -3,7 +3,7 @@ Modèles de données pour l'API WebExtract.
 """
 
 from typing import Optional, Dict, Any, Literal, List
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 
 class LLMConfig(BaseModel):
@@ -14,30 +14,62 @@ class LLMConfig(BaseModel):
         description="Provider LLM à utiliser"
     )
     api_key: str = Field(
+        max_length=512,
         description="Clé API pour le provider LLM"
     )
     model: str = Field(
         default="gpt-4o",
+        max_length=200,
         description="Nom du modèle à utiliser"
     )
     base_url: Optional[str] = Field(
         default=None,
+        max_length=2048,
         description="URL de base pour l'API (optionnel)"
     )
+
+
+def _pipeline_default(name: str) -> Any:
+    """Valeur par defaut tiree de la configuration du deploiement.
+
+    Sans cela, seul le pipeline approfondi suivait les drapeaux du deploiement
+    (WEBTOOLS_PIPELINE_*) : /extract et /research/quick construisaient leurs
+    options avec les valeurs du code. Observe en production, /research/quick
+    servait encore trois articles par le flux RSS de leur site alors que le
+    profil du deploiement l'interdisait.
+    """
+    from app.research.pipeline_config import PipelineConfig
+
+    return getattr(PipelineConfig.from_env(), name)
 
 
 class ExtractionOptions(BaseModel):
     """Options pour l'extraction."""
 
+    model_config = ConfigDict(extra="forbid")
+
     use_agent: bool = Field(
-        default=True,
+        default_factory=lambda: _pipeline_default("extraction_use_agent"),
         description="Utiliser l'agent IA ou extraction directe seulement"
     )
     timeout: int = Field(
         default=45,
         ge=5,
         le=300,
-        description="Timeout en secondes pour l'extraction"
+        description="Budget global en secondes pour l'extraction, tous paliers confondus"
+    )
+    try_rss_first: bool = Field(
+        default=True,
+        description="Tenter le palier RSS/Atom avant le navigateur"
+    )
+    rss_tier_root_only: bool = Field(
+        default_factory=lambda: _pipeline_default("rss_tier_root_only"),
+        description="Ne tenter le palier RSS que pour la racine du site ou un flux"
+    )
+    single_llm_pass_enabled: bool = Field(
+        default_factory=lambda: _pipeline_default("single_llm_pass_enabled"),
+        description="Reecrire par un appel LLM unique un contenu direct de 100 a 500 caracteres; "
+                    "faux : rendre le texte extrait tel quel"
     )
     headless: bool = Field(
         default=True,
@@ -53,10 +85,12 @@ class ExtractRequest(BaseModel):
     """Requête d'extraction de contenu web."""
 
     url: str = Field(
+        max_length=2048,
         description="URL de la page à extraire"
     )
     prompt: Optional[str] = Field(
         default=None,
+        max_length=4000,
         description="Prompt personnalisé pour l'extraction (optionnel)"
     )
 
@@ -223,114 +257,14 @@ class HealthResponse(BaseModel):
     playwright_available: bool = Field(description="Playwright est-il disponible?")
     searxng_available: Optional[bool] = Field(default=None, description="SearXNG est-il accessible?")
     llm_configured: Optional[bool] = Field(default=None, description="Une cle LLM est-elle configuree?")
-
-
-# ============================================================================
-# Modèles pour l'endpoint de recherche profonde (Deep Research)
-# ============================================================================
-
-
-class ResearchRequest(BaseModel):
-    """Requête de recherche profonde"""
-
-    query: str = Field(
-        ...,
-        description="Requête utilisateur (ex: 'Comment configurer Traefik avec Docker ?')",
-        min_length=5,
-        max_length=500
-    )
-
-    start_urls: Optional[List[HttpUrl]] = Field(
-        default=None,
-        description="URLs de départ (optionnel, sinon recherche via SearXNG)"
-    )
-
-    max_depth: int = Field(
-        default=2,
-        ge=1,
-        le=3,
-        description="Profondeur maximale de navigation (1-3)"
-    )
-
-    max_sources: int = Field(
-        default=5,
-        ge=1,
-        le=20,
-        description="Nombre maximum de sources à analyser"
-    )
-
-    language: str = Field(
-        default="fr",
-        description="Langue pour la recherche et la synthèse"
-    )
-
-    extract_links: bool = Field(
-        default=True,
-        description="Extraire et suivre les liens pertinents"
-    )
-
-
-class SourceInfo(BaseModel):
-    """Informations sur une source utilisée"""
-
-    url: str = Field(..., description="URL de la source")
-    title: str = Field(..., description="Titre de la page")
-    excerpt: str = Field(..., description="Extrait pertinent")
-    relevance_score: float = Field(..., ge=0.0, le=1.0, description="Score de pertinence")
-    depth: int = Field(..., description="Profondeur de navigation")
-    visited_at: str = Field(..., description="Timestamp de visite")
-
-
-class NavigationStep(BaseModel):
-    """Étape de navigation"""
-
-    from_url: str
-    to_url: str
-    reason: str = Field(..., description="Raison de la navigation")
-    links_found: int = 0
-
-
-class ResearchResponse(BaseModel):
-    """Réponse de recherche profonde"""
-
-    success: bool
-    query: str
-
-    answer: Optional[str] = Field(
-        None,
-        description="Réponse synthétisée par le LLM"
-    )
-
-    sources: List[SourceInfo] = Field(
-        default_factory=list,
-        description="Liste des sources utilisées"
-    )
-
-    navigation_path: List[NavigationStep] = Field(
-        default_factory=list,
-        description="Chemin de navigation suivi"
-    )
-
-    total_pages_visited: int = 0
-    total_links_analyzed: int = 0
-
-    processing_time_seconds: float = 0.0
-
-    error: Optional[str] = None
-
-    metadata: dict = Field(
+    llm_model: Optional[str] = Field(default=None, description="Modele du LLM par defaut configure")
+    commit: str = Field(default="unknown", description="Commit git du code charge")
+    commit_dirty: bool = Field(default=False, description="Arbre de travail modifie au chargement")
+    started_at: str = Field(default="", description="Heure de demarrage du processus (ISO 8601 UTC)")
+    dependencies: Dict[str, Dict[str, Any]] = Field(
         default_factory=dict,
-        description="Métadonnées additionnelles"
+        description="Etat detaille de chaque dependance (playwright, searxng, llm, engine_catalog)",
     )
-
-    @classmethod
-    def from_error(cls, query: str, error_message: str):
-        """Crée une réponse d'erreur"""
-        return cls(
-            success=False,
-            query=query,
-            error=error_message
-        )
 
 
 # ============================================================================
@@ -355,6 +289,7 @@ class VisionRequest(BaseModel):
 
     system_prompt: Optional[str] = Field(
         default=None,
+        max_length=2000,
         description="Prompt système optionnel pour guider l'analyse"
     )
 
@@ -414,119 +349,6 @@ class VisionResponse(BaseModel):
 
 
 # ============================================================================
-# Modèles pour l'endpoint de recherche interactive sur site (Site Search)
-# ============================================================================
-
-
-class SearchSiteRequest(BaseModel):
-    """Requête de recherche interactive sur un site web"""
-
-    site_url: HttpUrl = Field(
-        ...,
-        description="URL du site web à explorer (page d'accueil ou page de recherche)"
-    )
-
-    search_query: str = Field(
-        ...,
-        description="Requête de recherche à saisir dans le formulaire du site",
-        min_length=2,
-        max_length=200
-    )
-
-    max_results: int = Field(
-        default=10,
-        ge=1,
-        le=50,
-        description="Nombre maximum de résultats à extraire"
-    )
-
-    timeout: int = Field(
-        default=60,
-        ge=10,
-        le=300,
-        description="Timeout en secondes pour l'opération complète"
-    )
-
-    extract_full_content: bool = Field(
-        default=False,
-        description="Extraire le contenu complet des résultats (plus lent)"
-    )
-
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "site_url": "https://www.legifrance.gouv.fr/",
-                "search_query": "droit du travail congés payés",
-                "max_results": 10,
-                "timeout": 60,
-                "extract_full_content": False
-            }
-        }
-
-
-class SearchResult(BaseModel):
-    """Un résultat de recherche individuel"""
-
-    title: str = Field(..., description="Titre du résultat")
-    url: str = Field(..., description="URL du résultat")
-    snippet: str = Field(..., description="Extrait/description du résultat")
-    full_content: Optional[str] = Field(
-        None,
-        description="Contenu complet si extract_full_content=True"
-    )
-    metadata: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Métadonnées additionnelles (date, auteur, etc.)"
-    )
-
-
-class SearchSiteResponse(BaseModel):
-    """Réponse de recherche interactive sur site"""
-
-    success: bool
-    site_url: str
-    search_query: str
-
-    results: List[SearchResult] = Field(
-        default_factory=list,
-        description="Liste des résultats de recherche extraits"
-    )
-
-    total_results_found: int = Field(
-        default=0,
-        description="Nombre total de résultats trouvés (peut être > len(results))"
-    )
-
-    search_form_detected: bool = Field(
-        default=False,
-        description="Indique si un formulaire de recherche a été détecté"
-    )
-
-    search_performed: bool = Field(
-        default=False,
-        description="Indique si la recherche a été effectuée avec succès"
-    )
-
-    processing_time_seconds: float = 0.0
-    error: Optional[str] = None
-
-    metadata: Dict[str, Any] = Field(
-        default_factory=dict,
-        description="Métadonnées sur le processus de recherche"
-    )
-
-    @classmethod
-    def from_error(cls, site_url: str, search_query: str, error_message: str):
-        """Crée une réponse d'erreur"""
-        return cls(
-            success=False,
-            site_url=site_url,
-            search_query=search_query,
-            error=error_message
-        )
-
-
-# ============================================================================
 # Modèles pour l'endpoint /search (recherche web simple via SearXNG)
 # ============================================================================
 
@@ -534,9 +356,9 @@ class SearchRequest(BaseModel):
     """Requête de recherche web simple."""
     query: str = Field(..., description="Requête de recherche", max_length=500)
     max_results: int = Field(default=10, ge=1, le=50)
-    language: str = Field(default="fr")
-    categories: Optional[str] = Field(default=None, description="Categories SearXNG (general, images, news...)")
-    engines: Optional[str] = Field(default=None, description="Moteurs specifiques (google, bing...)")
+    language: str = Field(default="fr", max_length=16)
+    categories: Optional[str] = Field(default=None, max_length=200, description="Categories SearXNG (general, images, news...)")
+    engines: Optional[str] = Field(default=None, max_length=200, description="Moteurs specifiques (google, bing...)")
 
 
 class SimpleSearchResult(BaseModel):
@@ -567,13 +389,30 @@ class QuickResearchRequest(BaseModel):
     """Requete de recherche rapide documentee."""
     query: str = Field(..., description="Question factuelle", min_length=5, max_length=2000)
     max_sources: int = Field(default=5, ge=1, le=15)
+    include_source_content: bool = Field(
+        default=False,
+        description="Joindre a chaque source le texte exact transmis au modele (controle des citations)",
+    )
 
 
 class QuickResearchSource(BaseModel):
     """Une source citee dans la reponse rapide."""
     title: str
     url: str
-    relevance: float = 0.0
+    relevance: Optional[float] = Field(
+        default=None,
+        description="Score du moteur de recherche pour ce resultat, si le moteur en fournit un"
+    )
+    content: Optional[str] = Field(
+        default=None,
+        description="Texte de la source transmis au modele (si include_source_content)",
+    )
+
+
+class QuickResearchDiscardedSource(BaseModel):
+    """Une source tentee puis ecartee, avec la raison."""
+    url: str
+    reason: str = Field(description="extraction_echouee | contenu_vide | hors_sujet")
 
 
 class QuickResearchResponse(BaseModel):
@@ -581,10 +420,35 @@ class QuickResearchResponse(BaseModel):
     query: str
     answer: Optional[str] = None
     sources: List[QuickResearchSource] = Field(default_factory=list)
-    confidence: str = Field(default="medium", description="high | medium | low")
+    confidence: Optional[str] = Field(
+        default=None,
+        description="Non calculee : aucune mesure fiable n'existe pour cette reponse"
+    )
+    sources_attempted: int = Field(default=0, description="Sources dont l'extraction a ete tentee")
+    sources_extracted: int = Field(default=0, description="Sources dont le contenu a ete extrait")
+    sources_discarded: int = Field(default=0, description="Sources ecartees")
+    discarded: List[QuickResearchDiscardedSource] = Field(default_factory=list)
+    verification: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "Verification de la reponse contre ses sources (si quick_verify_answer) : "
+            "phrases verifiees, phrases fautives, reecriture"
+        ),
+    )
     success: bool = True
     error: Optional[str] = None
 
     @classmethod
-    def from_error(cls, query: str, error_message: str):
-        return cls(query=query, answer=None, sources=[], confidence="low", success=False, error=error_message)
+    def from_error(
+        cls,
+        query: str,
+        error_message: str,
+        sources_attempted: int = 0,
+        discarded: Optional[List[QuickResearchDiscardedSource]] = None,
+    ):
+        discarded = discarded or []
+        return cls(
+            query=query, answer=None, sources=[], success=False, error=error_message,
+            sources_attempted=sources_attempted, sources_extracted=0,
+            sources_discarded=len(discarded), discarded=discarded,
+        )

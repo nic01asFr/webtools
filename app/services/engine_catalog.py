@@ -13,7 +13,10 @@ suspendre l'acces par Google, Brave, DuckDuckGo et Startpage. Le bruit
 degradait aussi le scoring, qui se dispersait sur des resultats hors sujet.
 """
 
+import asyncio
 import logging
+import time
+from collections.abc import Awaitable, Callable
 from typing import Dict, List, Optional
 
 import httpx
@@ -35,24 +38,6 @@ EXCLUDED_CATEGORIES = {
 EXCLUDED_ENGINES = {"chefkoch", "wttr.in", "currency", "dictzone", "wordnik",
                     "etymonline", "wiktionary", "lingva", "libretranslate",
                     "deepl", "mymemory translated"}
-
-# Profils de repli. Ils ne CONTRAIGNENT pas le choix du LLM : ils servent
-# quand il ne se prononce pas, quand sa selection est vide apres
-# validation, ou quand il prefere un raccourci a une enumeration.
-# Les noms sont valides contre le catalogue reel au moment de l'usage :
-# un moteur absent de la configuration est simplement ignore.
-FALLBACK_PROFILES: Dict[str, List[str]] = {
-    "general": ["google", "duckduckgo", "bing", "brave", "startpage", "wikipedia"],
-    "academic": ["google scholar", "semantic scholar", "arxiv", "pubmed",
-                 "crossref", "openairedatasets", "wikipedia"],
-    "news": ["google news", "bing news", "reuters", "yahoo news", "duckduckgo"],
-    "technical": ["github", "stackexchange", "pypi", "arch linux wiki",
-                  "docker hub", "duckduckgo"],
-    "reference": ["wikipedia", "wikidata", "wikibooks", "duckduckgo", "google"],
-}
-
-DEFAULT_PROFILE = "general"
-
 
 # --- Regroupement en axes -----------------------------------------------
 #
@@ -131,30 +116,43 @@ AXIS_PREFERENCE: Dict[str, List[str]] = {
 # catalogue s'appauvrirait silencieusement.
 FAILURE_COOLDOWN_SECONDS = 900
 
+# Intervalle minimal entre deux tentatives de rechargement d'un catalogue vide :
+# un SearXNG durablement absent ne doit pas ajouter l'attente de /config a
+# chaque recherche.
+CATALOG_RETRY_INTERVAL = 300.0
+
 
 class EngineCatalog:
     """Catalogue des moteurs reellement disponibles, decouvert a l'execution."""
 
-    def __init__(self):
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self._engines: Dict[str, dict] = {}
         self._loaded = False
         # moteur -> horodatage du dernier echec (voir mark_failure)
         self._failures: Dict[str, float] = {}
+        # Horloge injectable : les tests avancent le temps sans attendre.
+        self._clock = clock
+        self._base_url: str | None = None
+        # Derniere tentative de ensure_loaded, et verrou qui coalesce les
+        # appels concurrents (une seule tentative pour tous).
+        self._last_attempt: Optional[float] = None
+        self._retry_lock = asyncio.Lock()
+        self.retry_interval = CATALOG_RETRY_INTERVAL
 
-    async def load(self, base_url: str, timeout: float = 10.0) -> bool:
-        """Interroge /config. Best-effort : un echec laisse le catalogue vide,
-        et l'appelant retombe sur le comportement sans selection."""
-        try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.get(f"{base_url.rstrip('/')}/config")
-                resp.raise_for_status()
-                data = resp.json()
-        except Exception as e:
-            logger.warning(f"Catalogue de moteurs indisponible ({e}) — selection desactivee")
-            self._loaded = False
-            return False
+    async def _fetch_config(self, base_url: str, timeout: float) -> dict:
+        """Appel HTTP a /config, isole pour etre remplace dans les tests."""
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.get(f"{base_url.rstrip('/')}/config")
+            resp.raise_for_status()
+            return resp.json()
 
-        for eng in data.get("engines", []):
+    def ingest(self, config: dict) -> bool:
+        """Construit le catalogue depuis le contenu de /config, sans reseau.
+
+        L'etat precedent est vide avant remplissage : un moteur disparu de la
+        configuration ne doit pas survivre a un rechargement."""
+        self._engines = {}
+        for eng in (config or {}).get("engines", []):
             if not eng.get("enabled"):
                 continue
             cats = set(eng.get("categories", []))
@@ -173,46 +171,59 @@ class EngineCatalog:
         logger.info(f"Catalogue de moteurs charge : {len(self._engines)} moteurs texte disponibles")
         return self._loaded
 
+    async def load(
+        self,
+        base_url: str,
+        timeout: float = 10.0,
+        retries: int = 3,
+        delay: float = 2.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> bool:
+        """Interroge /config, avec nouvelles tentatives si SearXNG demarre
+        encore. Best-effort : un echec final laisse le catalogue vide, et
+        l'appelant retombe sur le comportement sans selection."""
+        self._base_url = base_url
+        for attempt in range(1, max(retries, 1) + 1):
+            try:
+                data = await self._fetch_config(base_url, timeout)
+                if self.ingest(data):
+                    return True
+                logger.warning("Catalogue de moteurs : /config sans moteur exploitable")
+            except Exception as e:
+                logger.warning(f"Catalogue de moteurs indisponible ({e}) - tentative {attempt}/{retries}")
+            if attempt < retries:
+                await sleep(delay * 2 ** (attempt - 1))
+
+        self._loaded = False
+        return False
+
+    async def ensure_loaded(
+        self,
+        timeout: float = 10.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> bool:
+        """Retente un chargement si le catalogue est vide et qu'une URL est connue.
+
+        Au plus une tentative par `retry_interval` ; les appels concurrents sont
+        coalesces par un verrou : les suivants constatent le resultat du premier
+        sans refaire d'appel."""
+        if self._loaded:
+            return True
+        if not self._base_url:
+            return False
+        async with self._retry_lock:
+            if self._loaded:
+                return True
+            now = self._clock()
+            last = self._last_attempt
+            if last is not None and now - last < self.retry_interval:
+                return False
+            self._last_attempt = now
+            return await self.load(self._base_url, timeout=timeout, retries=1, sleep=sleep)
+
     @property
     def available(self) -> bool:
         return self._loaded
-
-    def validate(self, names: Optional[List[str]]) -> List[str]:
-        """Ne garde que les moteurs reellement presents. Un nom inconnu est
-        ecarte sans erreur : le LLM peut se tromper, cela ne doit pas faire
-        echouer une recherche."""
-        if not names or not self._loaded:
-            return []
-        valid, unknown = [], []
-        for n in names:
-            key = str(n).strip().lower()
-            match = next((real for real in self._engines if real.lower() == key), None)
-            (valid.append(match) if match else unknown.append(n))
-        if unknown:
-            logger.debug(f"Moteurs inconnus ignores : {unknown}")
-        return valid
-
-    def resolve(
-        self,
-        engines: Optional[List[str]] = None,
-        profile: Optional[str] = None,
-    ) -> List[str]:
-        """
-        Selection finale, par ordre de priorite :
-          1. moteurs explicites choisis par le LLM (valides)
-          2. profil de repli demande
-          3. profil general
-        """
-        chosen = self.validate(engines)
-        if chosen:
-            return chosen
-
-        if profile:
-            chosen = self.validate(FALLBACK_PROFILES.get(profile.lower().strip(), []))
-            if chosen:
-                return chosen
-
-        return self.validate(FALLBACK_PROFILES[DEFAULT_PROFILE])
 
     # --- Disponibilite ---------------------------------------------------
     #
@@ -229,11 +240,10 @@ class EngineCatalog:
 
     def mark_failure(self, name: str, reason: str = ""):
         """Signale qu'un moteur n'a pas repondu (suspension, timeout, vide)."""
-        import time
         key = self._canonical(name)
         if not key:
             return
-        self._failures[key] = time.time()
+        self._failures[key] = self._clock()
         logger.debug(f"Moteur '{key}' ecarte temporairement ({reason})")
 
     def mark_success(self, name: str):
@@ -243,11 +253,10 @@ class EngineCatalog:
             self._failures.pop(key, None)
 
     def _is_available(self, name: str) -> bool:
-        import time
         ts = self._failures.get(name)
         if ts is None:
             return True
-        if time.time() - ts > FAILURE_COOLDOWN_SECONDS:
+        if self._clock() - ts > FAILURE_COOLDOWN_SECONDS:
             del self._failures[name]  # rehabilitation apres cooldown
             return True
         return False
@@ -295,27 +304,6 @@ class EngineCatalog:
             selected.extend(kept)
 
         return selected
-
-    def prompt_listing(self, max_per_category: int = 6) -> str:
-        """
-        Liste compacte pour le prompt du plan, groupee par categorie.
-
-        Bornee volontairement : le prompt du plan porte deja la structure, les
-        objectifs, les questions cles et les requetes. Y deverser 40 noms
-        bruts risquerait de degrader le reste - un LLM qui fait cinq choses
-        correctement en fait rarement sept.
-        """
-        if not self._loaded:
-            return ""
-        by_cat: Dict[str, List[str]] = {}
-        for name, meta in self._engines.items():
-            for cat in meta["categories"]:
-                by_cat.setdefault(cat, []).append(name)
-        lines = []
-        for cat in sorted(by_cat):
-            names = sorted(by_cat[cat])[:max_per_category]
-            lines.append(f"  {cat}: {', '.join(names)}")
-        return "\n".join(lines)
 
 
 engine_catalog = EngineCatalog()

@@ -13,6 +13,14 @@ from pydantic import BaseModel
 logger = logging.getLogger(__name__)
 
 
+class SearchUnavailableError(Exception):
+    """SearXNG n'a pas repondu et aucun resultat n'a ete collecte.
+
+    Distincte d'une liste vide : une panne du moteur ne doit pas passer pour
+    un sujet sans resultat (les appelants notent l'echec ou rendent 502).
+    """
+
+
 class SearchResult(BaseModel):
     """Résultat de recherche SearXNG"""
     url: str
@@ -99,6 +107,23 @@ class SearXNGClient:
     }
     DEFAULT_ENGINE_INTERVAL = 0.5  # API publiques : Wikipedia, PubMed, arXiv...
 
+    # --- Rechargement du catalogue de moteurs ---------------------------
+    #
+    # Si SearXNG n'etait pas pret au demarrage, le catalogue reste vide et
+    # les recherches se font sans selection. Une recherche retente le
+    # chargement ; le plafond (une tentative par intervalle) est dans
+    # EngineCatalog.ensure_loaded.
+    @classmethod
+    async def _retry_catalog_load(cls) -> None:
+        from app.services.engine_catalog import engine_catalog
+
+        if engine_catalog.available:
+            return
+        try:
+            await engine_catalog.ensure_loaded()
+        except Exception as e:  # noqa: BLE001 - le rechargement est best-effort
+            logger.warning(f"Rechargement du catalogue de moteurs impossible ({e})")
+
     @classmethod
     async def _respect_rate_limit(cls, engines: Optional[str] = None):
         """
@@ -123,6 +148,11 @@ class SearXNGClient:
         if not names:
             return
 
+        # Le creneau est RESERVE sous le verrou (horodatage futur), le sommeil
+        # a lieu hors du verrou : dormir sous le verrou faisait attendre une
+        # recherche arxiv derriere les 8 s d'espacement google d'une autre
+        # section. L'espacement reste garanti : la recherche suivante sur le
+        # meme moteur part de l'horodatage reserve, pas de l'instant present.
         async with cls._engine_lock:
             now = time.monotonic()
             wait = 0.0
@@ -131,12 +161,12 @@ class SearXNGClient:
                 elapsed = now - cls._engine_last_at.get(name, 0.0)
                 if elapsed < interval:
                     wait = max(wait, interval - elapsed)
-            if wait > 0:
-                logger.debug(f"Espacement moteur : attente {wait:.1f}s ({names})")
-                await asyncio.sleep(wait)
-            done = time.monotonic()
+            slot = now + wait
             for name in names:
-                cls._engine_last_at[name] = done
+                cls._engine_last_at[name] = slot
+        if wait > 0:
+            logger.debug(f"Espacement moteur : attente {wait:.1f}s ({names})")
+            await asyncio.sleep(wait)
 
     def __init__(self, base_url: str = "http://searxng:8080"):
         """
@@ -212,6 +242,8 @@ class SearXNGClient:
                 logger.info(f"Cache hit recherche: '{query[:60]}' ({len(payload)} résultats)")
                 return payload
             del self._cache[cache_key]
+
+        await self._retry_catalog_load()
 
         base_params = {
             "q": query,
@@ -315,12 +347,14 @@ class SearXNGClient:
                     self._cache[cache_key] = (results, _time.time())
                 return results
 
-        except httpx.HTTPError as e:
-            logger.error(f"HTTP error during SearXNG search: {e}")
-            return results  # retourne ce qui a deja ete collecte, pas vide systematiquement
         except Exception as e:
-            logger.error(f"Error during SearXNG search: {e}")
-            return results
+            # Pages deja collectees : rendues (panne en cours de pagination).
+            # Rien de collecte : l'erreur remonte, pour que l'appelant la
+            # distingue d'un vrai zero resultat.
+            logger.error(f"Error during SearXNG search ({type(e).__name__}): {e}")
+            if results:
+                return results
+            raise SearchUnavailableError(f"SearXNG indisponible ({type(e).__name__}: {e})") from e
 
     async def health_check(self) -> bool:
         """
@@ -338,6 +372,7 @@ class SearXNGClient:
             return False
 
 
-# Instance globale du client
-import os as _os
-searxng_client = SearXNGClient(base_url=_os.getenv("SEARXNG_BASE_URL", "http://searxng:8080"))
+# Instance globale du client. L'URL vient de Settings (source unique, C15).
+from app.core.config import get_searxng_base_url  # noqa: E402
+
+searxng_client = SearXNGClient(base_url=get_searxng_base_url())

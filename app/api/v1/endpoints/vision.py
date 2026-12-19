@@ -1,136 +1,152 @@
 """
-Endpoint pour l'analyse d'images avec Albert Vision (albert-large).
+Endpoint d'analyse d'images par le modele de vision configure (settings).
 """
 
+import base64
 import logging
 import time
-from fastapi import APIRouter, HTTPException
+
+import httpx
+from fastapi import APIRouter, HTTPException, status
 
 from app.api.models import VisionRequest, VisionResponse
-from app.core.llm.factory import LLMFactory
-from app.utils.url_safety import assert_safe_url, UnsafeURLError
+from app.core.config import settings
+from app.core.llm import get_llm_client
+from app.core.llm.base import LLMClientError, LLMEmptyContentError, LLMTimeoutError
+from app.utils.url_safety import UnsafeURLError, assert_safe_url_async, safe_request_hooks
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
+# Messages renvoyes au client : un par categorie, le detail va dans les journaux.
+MSG_NO_KEY = "Cle API du modele de langage non configuree"
+MSG_UNSAFE_URL = "URL d'image refusee (adresse non publique ou invalide)"
+MSG_NO_VISION = "Le modele configure ne gere pas l'analyse d'images"
+MSG_LLM_EMPTY = "Le modele a rendu une analyse vide"
+MSG_LLM_TIMEOUT = "Le modele n'a pas repondu a temps"
+MSG_LLM_ERROR = "Erreur du modele de langage"
+MSG_INTERNAL = "Erreur interne lors de l'analyse d'image"
+
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+IMAGE_FETCH_TIMEOUT = 15.0
+# Identifiant de navigateur : des hebergeurs (Wikimedia entre autres) refusent
+# en 403 les clients sans User-Agent reconnu.
+IMAGE_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0 Safari/537.36 WebtoolsBot/1.0"
+)
+_IMAGE_TRANSPORT: httpx.AsyncBaseTransport | None = None  # tests
+
+
+async def fetch_image_as_data_url(url: str) -> str | None:
+    """
+    Telecharge l'image et la rend en data URL base64, ou None en cas d'echec.
+
+    Sans ce telechargement, c'est le proxy LLM qui va chercher l'image : observe
+    en production, upload.wikimedia.org lui repondait 403 et l'analyse
+    echouait en 502 alors que l'image est publique. Telechargee ici, sous la
+    garde SSRF (chaque redirection revalidee), avec une taille plafonnee.
+    """
+    try:
+        async with httpx.AsyncClient(
+            follow_redirects=True,
+            timeout=IMAGE_FETCH_TIMEOUT,
+            headers={"User-Agent": IMAGE_USER_AGENT, "Accept": "image/*"},
+            event_hooks=safe_request_hooks(),
+            transport=_IMAGE_TRANSPORT,
+        ) as client:
+            async with client.stream("GET", url) as response:
+                if response.status_code >= 400:
+                    logger.warning("Image %s : HTTP %s", url, response.status_code)
+                    return None
+                content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+                if not content_type.startswith("image/"):
+                    logger.warning("Image %s : type %r refuse", url, content_type)
+                    return None
+                chunks: list[bytes] = []
+                size = 0
+                async for chunk in response.aiter_bytes():
+                    size += len(chunk)
+                    if size > MAX_IMAGE_BYTES:
+                        logger.warning("Image %s : plus de %d octets, refusee", url, MAX_IMAGE_BYTES)
+                        return None
+                    chunks.append(chunk)
+    except UnsafeURLError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - repli sur l'URL, cause journalisee
+        logger.warning("Telechargement de l'image %s impossible : %s", url, exc)
+        return None
+    return f"data:{content_type};base64,{base64.b64encode(b''.join(chunks)).decode('ascii')}"
+
+
 @router.get("/vision/health")
 async def vision_health():
-    """Vérifie la disponibilité de l'analyse vision."""
-    try:
-        # Vérifier que albert-large est disponible
-        import os
-        api_key = os.getenv("DEFAULT_LLM_API_KEY", "")
-        base_url = os.getenv("DEFAULT_LLM_BASE_URL", "https://albert.api.etalab.gouv.fr")
-
-        if not api_key:
-            return {
-                "vision": "unavailable",
-                "reason": "API key not configured"
-            }
-
+    """Verifie que la configuration LLM permet l'analyse d'images (sans appel au modele)."""
+    if not settings.default_llm_api_key:
         return {
-            "vision": "ok",
-            "model": os.getenv("DEFAULT_LLM_MODEL", "qwen3-6-35b-moe"),
-            "base_url": base_url
+            "vision": "unavailable",
+            "reason": "API key not configured"
         }
-    except Exception as e:
-        logger.error(f"Vision health check failed: {e}")
-        return {
-            "vision": "error",
-            "error": str(e)
-        }
+
+    return {
+        "vision": "ok",
+        "model": settings.default_llm_model,
+        "base_url": settings.default_llm_base_url
+    }
 
 
 @router.post("/vision", response_model=VisionResponse)
 async def analyze_image(request: VisionRequest):
     """
-    Analyse une image avec Albert Vision (albert-large).
+    Analyse une image avec le modele LLM configure pour le service.
 
-    **Paramètres:**
-    - **image_url**: URL publique de l'image (PNG, JPG, WebP, GIF)
-    - **prompt**: Question ou instruction (5-1000 caractères)
-    - **system_prompt**: Contexte optionnel pour guider l'analyse
-    - **temperature**: Créativité 0.0-2.0 (défaut: 0.15, recommandé pour analyse factuelle)
-    - **max_tokens**: Longueur réponse 50-4096 (défaut: 500)
+    Le modele doit declarer la capacite vision (supports_vision), sinon 501.
+    L'URL de l'image passe par la garde SSRF (400 si elle vise une adresse
+    interne). Sans cle LLM configuree : 503 ; analyse vide : 502 ; delai
+    depasse : 504. Aucun temps de reponse n'est garanti : il depend du modele.
 
-    **Exemples de requête:**
-    ```json
-    {
-      "image_url": "https://example.com/chart.png",
-      "prompt": "Quelles tendances vois-tu dans ce graphique ?",
-      "system_prompt": "Tu es un expert en analyse de données",
-      "temperature": 0.15,
-      "max_tokens": 500
-    }
-    ```
-
-    **Exemple de réponse:**
-    ```json
-    {
-      "success": true,
-      "image_url": "https://example.com/chart.png",
-      "prompt": "Quelles tendances...",
-      "analysis": "Ce graphique montre une croissance de 25%...",
-      "model_used": "albert-large",
-      "processing_time_seconds": 8.2
-    }
-    ```
-
-    **Cas d'usage:**
-    - 📊 Analyser des graphiques et tableaux
-    - 📝 OCR - Extraire du texte depuis images
-    - 🗺️ Analyser des cartes géographiques
-    - 🎨 Décrire des logos, UI, photos
-    - 📋 Extraire des données de documents visuels
-
-    **Performances:**
-    - OCR simple: ~1-2s
-    - Description: ~4-6s
-    - Analyse complexe: ~8-12s
+    Parametres : image_url, prompt, system_prompt (optionnel), temperature,
+    max_tokens (voir VisionRequest).
     """
     start_time = time.time()
+    image_url = str(request.image_url)
+
+    # Garde SSRF : image_url part vers un fournisseur LLM qui va la
+    # recuperer, mais selon la configuration c'est parfois ce service qui
+    # fetch. Ce chemin contournait ExtractorManager (ou la garde est
+    # normalement posee), donc n'etait pas couvert.
+    try:
+        await assert_safe_url_async(image_url)
+    except UnsafeURLError as e:
+        logger.warning("Analyse refusee (SSRF) pour %s: %s", image_url, e)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=MSG_UNSAFE_URL)
+
+    # Client partage, configure comme le reste du service ; il appartient a
+    # l'application et n'est pas ferme ici.
+    try:
+        llm_client = await get_llm_client()
+    except ValueError:
+        # Aucune cle configuree : get_llm_client() leve avant de rendre un client.
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=MSG_NO_KEY)
+    if not llm_client.api_key:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=MSG_NO_KEY)
+    if not llm_client.supports_vision:
+        raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, detail=MSG_NO_VISION)
+
+    # Image telechargee par ce service ; en cas d'echec, l'URL est transmise
+    # telle quelle et le fournisseur tente lui-meme (comportement anterieur).
+    try:
+        image_payload = await fetch_image_as_data_url(image_url) or image_url
+    except UnsafeURLError as e:
+        logger.warning("Redirection de l'image refusee (SSRF) pour %s: %s", image_url, e)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=MSG_UNSAFE_URL)
 
     try:
-        # Créer un client LLM avec albert-large
-        import os
-        api_key = os.getenv("DEFAULT_LLM_API_KEY", "")
-        base_url = os.getenv("DEFAULT_LLM_BASE_URL", "https://albert.api.etalab.gouv.fr")
+        logger.info("Analyzing image: %s (%s)", image_url, "telechargee" if image_payload != image_url else "URL directe")
 
-        if not api_key:
-            return VisionResponse.from_error(
-                image_url=str(request.image_url),
-                prompt=request.prompt,
-                error_message="API key not configured"
-            )
-
-        provider = os.getenv("DEFAULT_LLM_PROVIDER", "openai")
-        model = os.getenv("DEFAULT_LLM_MODEL", "qwen3-6-35b-moe")
-
-        llm_client = LLMFactory.create(
-            provider=provider,
-            api_key=api_key,
-            model=model,
-            base_url=base_url
-        )
-
-        # Garde SSRF : image_url part vers un fournisseur LLM qui va la
-        # recuperer, mais selon la configuration c'est parfois ce service qui
-        # fetch. Ce chemin contournait ExtractorManager (ou la garde est
-        # normalement posee), donc n'etait pas couvert.
-        try:
-            assert_safe_url(str(request.image_url))
-        except UnsafeURLError as e:
-            logger.warning(f"Analyse refusee (SSRF) pour {request.image_url}: {e}")
-            return VisionResponse(
-                success=False, image_url=str(request.image_url),
-                prompt=request.prompt, analysis=None, error=str(e)
-            )
-
-        logger.info(f"Analyzing image: {request.image_url}")
-
-        # Analyser l'image avec Albert Vision
         # Timeout court specifique a la vision : une analyse d'image reussie
         # prend <10s dans tous les cas observes. Le timeout global de 90s
         # (necessaire pour les syntheses longues de research_deep) laisserait
@@ -142,36 +158,37 @@ async def analyze_image(request: VisionRequest):
         # d'attente pour un resultat qui ne changera jamais.
         analysis = await llm_client.generate_with_vision(
             text=request.prompt,
-            image_url=str(request.image_url),
+            image_url=image_payload,
             system_prompt=request.system_prompt,
             temperature=request.temperature,
             max_tokens=request.max_tokens,
             timeout=20.0,
             max_retries=0
         )
+        if not analysis or not analysis.strip():
+            raise LLMEmptyContentError("analyse vide")
 
         processing_time = time.time() - start_time
-
-        logger.info(f"Vision analysis completed in {processing_time:.2f}s")
+        logger.info("Vision analysis completed in %.2fs", processing_time)
 
         return VisionResponse(
             success=True,
-            image_url=str(request.image_url),
+            image_url=image_url,
             prompt=request.prompt,
             analysis=analysis,
-            model_used=model,
+            model_used=llm_client.model,
             processing_time_seconds=round(processing_time, 2)
         )
 
-    except Exception as e:
-        logger.error(f"Error analyzing image: {e}")
-        processing_time = time.time() - start_time
-
-        response = VisionResponse.from_error(
-            image_url=str(request.image_url),
-            prompt=request.prompt,
-            error_message=str(e),
-            model_used=locals().get("model", "unknown")
-        )
-        response.processing_time_seconds = round(processing_time, 2)
-        return response
+    except LLMEmptyContentError:
+        logger.error("Analyse vide du modele pour %s", image_url)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=MSG_LLM_EMPTY)
+    except LLMTimeoutError:
+        logger.error("Echeance du modele pour %s", image_url)
+        raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, detail=MSG_LLM_TIMEOUT)
+    except LLMClientError:
+        logger.exception("Erreur du modele pour %s", image_url)
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=MSG_LLM_ERROR)
+    except Exception:
+        logger.exception("Error analyzing image %s", image_url)
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, detail=MSG_INTERNAL)

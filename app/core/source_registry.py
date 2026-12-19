@@ -166,40 +166,6 @@ class SourceRegistry:
         self.websites.append(website_source)
         logger.debug(f"[SourceRegistry] Added Website: {url} ({status})")
 
-    def add_dataset(
-        self,
-        url: str,
-        status: SourceStatus,
-        format: str,
-        **kwargs
-    ):
-        """Ajouter une source dataset"""
-        dataset_source = DatasetSource(
-            url=url,
-            status=status.value if isinstance(status, SourceStatus) else status,
-            format=format,
-            **kwargs
-        )
-        self.datasets.append(dataset_source)
-        logger.debug(f"[SourceRegistry] Added Dataset: {url} ({status})")
-
-    def add_search_engine(
-        self,
-        engines: List[str],
-        query: str,
-        results_found: int,
-        **kwargs
-    ):
-        """Ajouter une source search engine"""
-        search_source = SearchEngineSource(
-            engines=engines,
-            query=query,
-            results_found=results_found,
-            **kwargs
-        )
-        self.search_engines.append(search_source)
-        logger.debug(f"[SourceRegistry] Added Search Engines: {engines}")
-
     def update_source_status(self, url: str, new_status: SourceStatus):
         """Mettre à jour le statut d'une source existante"""
         # Chercher dans les websites
@@ -248,17 +214,6 @@ class SourceRegistry:
 
         return result
 
-    def get_successful_apis(self) -> List[APISource]:
-        """Obtenir uniquement les APIs réussies"""
-        return [api for api in self.apis if api.status == SourceStatus.SUCCESS.value]
-
-    def get_failed_sources(self) -> Dict[str, List]:
-        """Obtenir toutes les sources ayant échoué"""
-        return {
-            "apis": [api.to_dict() for api in self.apis if api.status == SourceStatus.FAILED.value],
-            "websites": [ws.to_dict() for ws in self.websites if ws.status == SourceStatus.FAILED.value]
-        }
-
     def get_statistics(self) -> Dict[str, Any]:
         """Obtenir des statistiques sur les sources"""
         return {
@@ -272,9 +227,23 @@ class SourceRegistry:
             "total_records_retrieved": sum(api.records_retrieved for api in self.apis) + sum(ds.records for ds in self.datasets)
         }
 
-    def has_required_sources_succeeded(self) -> bool:
-        """Vérifier si toutes les sources requises ont réussi"""
-        required_apis = [api for api in self.apis if api.priority == SourcePriority.REQUIRED.value]
-        if not required_apis:
-            return True
-        return all(api.status == SourceStatus.SUCCESS.value for api in required_apis)
+    def has_source(self, url: str) -> bool:
+        """Vrai si l'URL est deja enregistree (site, API ou dataset)."""
+        return any(src.url == url for src in (*self.websites, *self.apis, *self.datasets))
+
+    def required_sources_status(self) -> str:
+        """Etat des sources requises par l'appelant.
+
+        "none_required" : aucune source requise ; "all_success" : toutes ont
+        servi ; "partial_failure" : au moins une n'a pas servi.
+        """
+        required = [
+            src
+            for src in (*self.websites, *self.apis, *self.datasets)
+            if getattr(src, "priority", None) == SourcePriority.REQUIRED.value
+        ]
+        if not required:
+            return "none_required"
+        if all(src.status == SourceStatus.SUCCESS.value for src in required):
+            return "all_success"
+        return "partial_failure"

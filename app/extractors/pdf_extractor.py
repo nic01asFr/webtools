@@ -8,14 +8,17 @@ extraire. Un telechargement direct + parsing texte est la seule voie
 correcte, et de loin la moins chere.
 """
 
+import asyncio
 import logging
+import time
 from io import BytesIO
-from typing import Optional
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 
 from app.api.models import WebResult
+from app.utils.url_safety import Resolver, UnsafeURLError, safe_request_hooks
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +32,12 @@ MAX_PDF_BYTES = 40 * 1024 * 1024
 # aval (prompts LLM). On plafonne au nombre de pages reellement utile.
 MAX_PAGES = 120
 
+# Marge entre la fin de l'analyse et l'echeance de l'appelant (budget
+# d'extraction du gestionnaire) : l'analyse rend son texte partiel AVANT que
+# l'appelant n'abandonne, sinon tout est jete et le thread continue seul.
+PARSE_MARGIN_RATIO = 0.1
+PARSE_MARGIN_MIN_SECONDS = 0.5
+
 
 def looks_like_pdf(url: str, content_type: str | None = None) -> bool:
     """Detecte un PDF par l'en-tete HTTP (fiable) ou l'extension (indicatif)."""
@@ -38,58 +47,149 @@ def looks_like_pdf(url: str, content_type: str | None = None) -> bool:
     return path.endswith(".pdf")
 
 
+class _TooLarge(Exception):
+    """Le PDF depasse la taille maximale autorisee."""
+
+
 class PdfExtractor:
     """Telecharge et extrait le texte d'un PDF, sans navigateur."""
 
-    async def try_extract(self, url: str, timeout: int = 60) -> Optional[WebResult]:
+    async def try_extract(
+        self,
+        url: str,
+        timeout: int = 60,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        resolver: Resolver | None = None,
+        max_bytes: int = MAX_PDF_BYTES,
+        budget_s: float | None = None,
+    ) -> WebResult | None:
         """
         Retourne None si l'URL n'est pas un PDF (l'appelant passe alors au
         palier suivant), un WebResult sinon (succes ou erreur explicite).
+        Une URL reconnue comme PDF dont le telechargement echoue donne une
+        erreur explicite : les paliers suivants ne feraient que masquer
+        l'echec.
+
+        `transport` et `resolver` sont injectables pour tester sans reseau.
+        `budget_s` : temps accorde par l'appelant (telechargement compris) ;
+        l'analyse s'arrete entre deux pages avant son terme et rend le texte
+        partiel, marque tronque.
         """
+        parse_deadline: float | None = None
+        if budget_s is not None:
+            margin = max(PARSE_MARGIN_MIN_SECONDS, budget_s * PARSE_MARGIN_RATIO)
+            parse_deadline = time.monotonic() + budget_s - margin
+        async with httpx.AsyncClient(
+            follow_redirects=True,
+            timeout=timeout,
+            headers={"User-Agent": HONEST_UA},
+            transport=transport,
+            event_hooks=safe_request_hooks(resolver),
+        ) as client:
+            try:
+                return await self._download_and_parse(client, url, max_bytes, parse_deadline)
+            except UnsafeURLError as e:
+                logger.warning(f"Telechargement PDF refuse pour {url}: {e}")
+                return WebResult.from_error(url=url, error_message=str(e))
+            except httpx.InvalidURL as e:
+                return WebResult.from_error(url=url, error_message=f"URL mal formee: {e}")
+
+    async def _download_and_parse(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        max_bytes: int,
+        parse_deadline: float | None = None,
+    ) -> WebResult | None:
+        # HEAD d'abord : evite de telecharger des dizaines de Mo pour
+        # decouvrir que ce n'est pas un PDF. Certains serveurs refusent HEAD :
+        # l'echec est journalise et on essaie alors un GET.
+        head_type: str | None = None
         try:
-            async with httpx.AsyncClient(
-                follow_redirects=True, timeout=timeout,
-                headers={"User-Agent": HONEST_UA}
-            ) as client:
-                # HEAD d'abord : evite de telecharger des dizaines de Mo pour
-                # decouvrir que ce n'est pas un PDF. Certains serveurs
-                # refusent HEAD - on retombe alors sur l'extension.
-                content_type = None
-                try:
-                    head = await client.head(url)
-                    content_type = head.headers.get("content-type")
-                except Exception:
-                    pass
+            head = await client.head(url)
+            if head.status_code < 400:
+                head_type = head.headers.get("content-type")
+            else:
+                logger.info(f"HEAD {url} refuse (HTTP {head.status_code}), essai en GET")
+        except UnsafeURLError:
+            raise
+        except httpx.HTTPError as e:
+            logger.info(f"HEAD {url} en echec ({e}), essai en GET")
 
-                if not looks_like_pdf(url, content_type):
-                    return None
-
-                logger.info(f"PDF detecte, telechargement direct: {url}")
-                resp = await client.get(url)
-                resp.raise_for_status()
-
-                data = resp.content
-                if len(data) > MAX_PDF_BYTES:
-                    return WebResult.from_error(
-                        url=url,
-                        error_message=f"PDF trop volumineux ({len(data) // (1024*1024)} Mo, max {MAX_PDF_BYTES // (1024*1024)} Mo)"
-                    )
-
-                # Confirmation par la signature du fichier : une page d'erreur
-                # HTML servie avec un content-type menteur ne passera pas.
-                if not data.startswith(b"%PDF"):
-                    logger.info(f"Contenu annonce PDF mais signature absente: {url}")
-                    return None
-
-        except Exception as e:
-            logger.warning(f"Echec telechargement PDF {url}: {e}")
+        if head_type is not None and not looks_like_pdf(url, head_type):
             return None
 
-        # Parsing : pdfplumber d'abord (meilleure restitution de la mise en
-        # page, notamment les tableaux), pypdf en repli (plus tolerant aux
-        # PDF malformes).
-        text, method = self._extract_text(data)
+        try:
+            async with client.stream("GET", url) as resp:
+                recognized = looks_like_pdf(url, head_type) or looks_like_pdf(
+                    url, resp.headers.get("content-type")
+                )
+                if not recognized:
+                    return None
 
+                if resp.status_code >= 400:
+                    return WebResult.from_error(
+                        url=url,
+                        error_message=f"Telechargement du PDF refuse (HTTP {resp.status_code})",
+                    )
+
+                logger.info(f"PDF detecte, telechargement direct: {url}")
+                declared = resp.headers.get("content-length")
+                if declared and declared.isdigit() and int(declared) > max_bytes:
+                    raise _TooLarge(int(declared))
+
+                chunks: list[bytes] = []
+                received = 0
+                async for chunk in resp.aiter_bytes():
+                    received += len(chunk)
+                    if received > max_bytes:
+                        raise _TooLarge(received)
+                    chunks.append(chunk)
+                data = b"".join(chunks)
+        except _TooLarge as e:
+            size = e.args[0]
+            return WebResult.from_error(
+                url=url,
+                error_message=(
+                    f"PDF trop volumineux (plus de {max_bytes // (1024*1024)} Mo, "
+                    f"{size // (1024*1024)} Mo recus ou annonces)"
+                ),
+            )
+        except UnsafeURLError:
+            raise
+        except httpx.HTTPError as e:
+            if looks_like_pdf(url, head_type):
+                logger.warning(f"Echec telechargement PDF {url}: {e}")
+                return WebResult.from_error(
+                    url=url, error_message=f"Echec du telechargement du PDF: {e}"
+                )
+            logger.info(f"Echec GET {url}, URL non reconnue comme PDF: {e}")
+            return None
+
+        # Confirmation par la signature du fichier : une page d'erreur
+        # HTML servie avec un content-type menteur ne passera pas.
+        if not data.startswith(b"%PDF"):
+            logger.info(f"Contenu annonce PDF mais signature absente: {url}")
+            return None
+
+        # Parsing : CPU pur, hors de la boucle d'evenements.
+        text, method, total_pages, used_pages = await asyncio.to_thread(
+            self._parse, data, parse_deadline
+        )
+        # Arret par l'echeance : moins de pages lues que le plafond n'en permet.
+        interrupted = used_pages < min(total_pages, MAX_PAGES)
+        if interrupted:
+            logger.warning(
+                f"Analyse PDF interrompue par le budget d'extraction : "
+                f"{used_pages} pages lues sur {total_pages} : {url}"
+            )
+
+        if interrupted and not text.strip():
+            return WebResult.from_error(
+                url=url,
+                error_message="Analyse du PDF interrompue par le budget d'extraction avant toute page lue",
+            )
         if not text or len(text.strip()) < 50:
             return WebResult.from_error(
                 url=url,
@@ -99,37 +199,72 @@ class PdfExtractor:
         title = urlparse(url).path.split("/")[-1] or "Document PDF"
         logger.info(f"Extraction PDF reussie ({method}): {len(text)} caracteres")
 
+        metadata: dict[str, Any] = {
+            "extraction_method": f"pdf_direct_{method}",
+            "content_length": len(text),
+            "size_bytes": len(data),
+            "pages_total": total_pages,
+            "pages_extracted": used_pages,
+            "truncated": total_pages > used_pages,
+        }
+        if interrupted:
+            metadata["truncated_reason"] = "budget"
+        elif total_pages > used_pages:
+            metadata["truncated_reason"] = "max_pages"
+            logger.warning(f"PDF tronque a {used_pages} pages sur {total_pages}: {url}")
+
         return WebResult(
             success=True,
             url=url,
             content_type="pdf",
             title=title,
             content=text.strip(),
-            metadata={
-                "extraction_method": f"pdf_direct_{method}",
-                "content_length": len(text),
-                "size_bytes": len(data),
-            }
+            metadata=metadata,
         )
 
     def _extract_text(self, data: bytes) -> tuple[str, str]:
+        text, method, _, _ = self._parse(data)
+        return text, method
+
+    def _parse(self, data: bytes, deadline: float | None = None) -> tuple[str, str, int, int]:
+        """Retourne (texte, methode, pages du document, pages lues).
+
+        `deadline` (horloge time.monotonic) : la lecture s'arrete entre deux
+        pages une fois l'echeance passee ; pages lues < plafond le signale.
+        """
+
+        def expired() -> bool:
+            return deadline is not None and time.monotonic() >= deadline
+
+        # pdfplumber d'abord (meilleure restitution de la mise en page,
+        # notamment les tableaux), pypdf en repli (plus tolerant aux PDF
+        # malformes).
         try:
             import pdfplumber
             parts = []
             with pdfplumber.open(BytesIO(data)) as pdf:
+                total = len(pdf.pages)
                 for page in pdf.pages[:MAX_PAGES]:
+                    if expired():
+                        break
                     parts.append(page.extract_text() or "")
             text = "\n\n".join(p for p in parts if p.strip())
-            if text.strip():
-                return text, "pdfplumber"
+            # Echeance atteinte : pas de second passage par pypdf.
+            if text.strip() or expired():
+                return text, "pdfplumber", total, len(parts)
         except Exception as e:
             logger.warning(f"pdfplumber a echoue, repli sur pypdf: {e}")
 
         try:
             from pypdf import PdfReader
             reader = PdfReader(BytesIO(data))
-            parts = [(p.extract_text() or "") for p in reader.pages[:MAX_PAGES]]
-            return "\n\n".join(p for p in parts if p.strip()), "pypdf"
+            total = len(reader.pages)
+            parts = []
+            for page in reader.pages[:MAX_PAGES]:
+                if expired():
+                    break
+                parts.append(page.extract_text() or "")
+            return "\n\n".join(p for p in parts if p.strip()), "pypdf", total, len(parts)
         except Exception as e:
             logger.error(f"pypdf a echoue aussi: {e}")
-            return "", "none"
+            return "", "none", 0, 0
