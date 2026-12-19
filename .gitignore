@@ -83,3 +83,6 @@ id_rsa*
 
 # Fichier de connexion genere au demarrage (contient des secrets)
 README-webtools.md
+
+# Vitrine générée (site/generate.mjs)
+site/dist/
