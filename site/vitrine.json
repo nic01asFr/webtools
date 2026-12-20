@@ -1,115 +1,252 @@
 {
+  "moteur": 1,
   "slug": "webtools",
   "nom": "webtools",
-  "depot": "https://github.com/nic01asFr/webtools",
+  "depot": "nic01asFr/webtools",
   "base": "/webtools/",
-  "couleur": "#7A4BB0",
+  "registre": "technique",
+  "hote": null,
   "licence": "MIT",
+  "techs": [
+    "mcp"
+  ],
+  "maj": "2026-12-19",
   "inventaire": [
     {
       "fichier": "mcp_server.py",
       "motif": "^@mcp\\.tool\\(",
       "attendu": 7,
-      "libelle": {
-        "fr": "outils MCP, qui appellent l’API",
-        "en": "MCP tools, calling the API"
-      }
+      "cle": "outils"
     }
   ],
   "fr": {
     "titre": "webtools — extraction et recherche web pour agents IA",
     "description": "Service d’extraction de contenu web et de recherche sourcée : une API REST (FastAPI) et un serveur MCP qui l’appelle.",
-    "pitch": "Une API qui permet à un agent IA d’extraire le contenu d’une page, d’analyser une image et de faire des recherches web, du simple résultat au rapport sourcé.",
-    "pourQui": "qui veut donner à un agent IA l’accès au contenu du web : lire une page, analyser une image, chercher et rédiger une synthèse sourcée.",
-    "comment": [
-      "L’extraction lit une page (y compris à JavaScript) et en tire le texte, les liens, les images et les métadonnées.",
-      "La recherche rapide répond à une question factuelle avec des sources citées et un niveau de confiance.",
-      "La recherche approfondie produit un rapport structuré avec bibliographie, en flux ou en JSON.",
-      "Des stratégies de sources permettent de privilégier, d’exclure ou de limiter des sites."
-    ],
-    "points": [
-      "Cinq routes : extraction (texte, liens, images, métadonnées, pages à JavaScript), analyse d’image, recherche, recherche rapide et recherche approfondie.",
-      "Recherche rapide : une réponse synthétique à une question factuelle, avec de 3 à 15 sources citées et un niveau de confiance.",
-      "Recherche approfondie : un rapport structuré en sections avec bibliographie, de 10 à 50 sources, en flux ou en JSON.",
-      "Stratégies de sources réglables : ouverte, prioritaire, exclusive, complémentaire, liste blanche, liste noire.",
-      "Un serveur MCP expose sept outils qui appellent l’API : extraction, recherche, analyse d’image, recherche rapide, recherche approfondie, et la recherche approfondie lancée en tâche de fond puis suivie.",
-      "Le fournisseur de modèle de langage est configurable ; démarrage par docker compose ; licence MIT."
-    ],
-    "limites": [
-      "Temps annoncés dans le README : extraction de 2 à 5 s, recherche approfondie de 30 à 300 s selon la complexité."
-    ],
-    "faq": [
+    "sur": "Service MCP",
+    "h1": "Extraction et recherche web pour agents IA",
+    "chapo": "Une API qui permet à un agent IA d’extraire le contenu d’une page, d’analyser une image et de faire des recherches web, du simple résultat au rapport sourcé.",
+    "actions": [
       {
-        "q": "Combien de routes ?",
-        "a": "Cinq : extraction, analyse d’image, recherche, recherche rapide et recherche approfondie."
+        "texte": "Démarrer",
+        "href": "#s-demarrer-3"
       },
       {
-        "q": "Combien de temps prend une recherche ?",
-        "a": "D’après le README : de 2 à 5 s pour une extraction, de 30 à 300 s pour une recherche approfondie."
-      },
-      {
-        "q": "Quelle licence ?",
-        "a": "MIT."
+        "texte": "Code source",
+        "href": "https://github.com/nic01asFr/webtools"
       }
     ],
-    "tags": [
-      "Serveur MCP",
-      "API REST",
-      "FastAPI",
-      "Recherche sourcée",
-      "MIT"
-    ],
-    "brancher": {
-      "texte": "L’API (port 8000) et le serveur MCP (port 8090) tournent dans deux environnements Python distincts, leurs dépendances étant incompatibles. Le connecteur se déclare à l’adresse publique du serveur MCP suivie de /mcp ; l’autorisation passe par OAuth 2.1, puis par la clé d’accès du déploiement (MCP_ACCESS_TOKEN).",
-      "code": "https://<adresse-du-serveur-mcp>/mcp"
-    }
+    "sections": [
+      {
+        "slot": "promesse",
+        "titre": "Le web, lisible par un agent",
+        "texte": [
+          "Un agent IA lit une page, analyse une image ou mène une recherche, et chaque réponse cite ses sources.",
+          "Pour qui veut donner à un agent IA l’accès au contenu du web : lire une page, analyser une image, chercher et rédiger une synthèse sourcée."
+        ]
+      },
+      {
+        "slot": "capacites",
+        "titre": "Ce qu’il permet",
+        "chiffres": [
+          {
+            "valeur": "{{outils}}",
+            "libelle": "outils MCP, qui appellent l’API"
+          }
+        ],
+        "points": [
+          {
+            "texte": "Cinq routes : extraction (texte, liens, images, métadonnées, pages à JavaScript), analyse d’image, recherche, recherche rapide et recherche approfondie."
+          },
+          {
+            "texte": "Recherche rapide : une réponse synthétique à une question factuelle, avec de 3 à 15 sources citées et un niveau de confiance."
+          },
+          {
+            "texte": "Recherche approfondie : un rapport structuré en sections avec bibliographie, de 10 à 50 sources, en flux ou en JSON."
+          },
+          {
+            "texte": "Stratégies de sources réglables : ouverte, prioritaire, exclusive, complémentaire, liste blanche, liste noire."
+          },
+          {
+            "texte": "Un serveur MCP expose sept outils qui appellent l’API : extraction, recherche, analyse d’image, recherche rapide, recherche approfondie, et la recherche approfondie lancée en tâche de fond puis suivie."
+          },
+          {
+            "texte": "Le fournisseur de modèle de langage est configurable ; démarrage par docker compose ; licence MIT."
+          }
+        ]
+      },
+      {
+        "slot": "parcours",
+        "titre": "Comment ça marche",
+        "etapes": [
+          {
+            "texte": "L’extraction lit une page (y compris à JavaScript) et en tire le texte, les liens, les images et les métadonnées."
+          },
+          {
+            "texte": "La recherche rapide répond à une question factuelle avec des sources citées et un niveau de confiance."
+          },
+          {
+            "texte": "La recherche approfondie produit un rapport structuré avec bibliographie, en flux ou en JSON."
+          },
+          {
+            "texte": "Des stratégies de sources permettent de privilégier, d’exclure ou de limiter des sites."
+          }
+        ]
+      },
+      {
+        "slot": "demarrer",
+        "titre": "Démarrer",
+        "texte": [
+          "L’API (port 8000) et le serveur MCP (port 8090) tournent dans deux environnements Python distincts, leurs dépendances étant incompatibles. Le connecteur se déclare à l’adresse publique du serveur MCP suivie de /mcp ; l’autorisation passe par OAuth 2.1, puis par la clé d’accès du déploiement (MCP_ACCESS_TOKEN)."
+        ],
+        "code": [
+          {
+            "titre": "Lancer (Docker)",
+            "texte": "cp .env.example .env\nWEBTOOLS_COMMIT=$(git rev-parse HEAD) docker compose build\ndocker compose up -d\ncurl http://localhost:8000/health"
+          },
+          {
+            "titre": "Adresse du connecteur",
+            "texte": "https://<adresse-du-serveur-mcp>/mcp"
+          }
+        ]
+      },
+      {
+        "slot": "savoir",
+        "titre": "Limites et état",
+        "points": [
+          {
+            "texte": "Temps annoncés dans le README : extraction de 2 à 5 s, recherche approfondie de 30 à 300 s selon la complexité."
+          }
+        ],
+        "faq": [
+          {
+            "q": "Combien de routes ?",
+            "r": "Cinq : extraction, analyse d’image, recherche, recherche rapide et recherche approfondie."
+          },
+          {
+            "q": "Combien de temps prend une recherche ?",
+            "r": "D’après le README : de 2 à 5 s pour une extraction, de 30 à 300 s pour une recherche approfondie."
+          },
+          {
+            "q": "Quelle licence ?",
+            "r": "MIT."
+          }
+        ]
+      }
+    ]
   },
   "en": {
     "titre": "webtools — web extraction and search for AI agents",
     "description": "Web content extraction and sourced search service: a REST API (FastAPI) and an MCP server that calls it.",
-    "pitch": "An API that lets an AI agent extract a page’s content, analyse an image and search the web, from a simple result to a sourced report.",
-    "pourQui": "anyone who wants to give an AI agent access to the web: read a page, analyse an image, search and write a sourced summary.",
-    "comment": [
-      "Extraction reads a page (including JavaScript pages) and pulls out its text, links, images and metadata.",
-      "Quick research answers a factual question with cited sources and a confidence level.",
-      "Deep research produces a structured report with a bibliography, streamed or as JSON.",
-      "Source strategies make it possible to favour, exclude or restrict sites."
-    ],
-    "points": [
-      "Five endpoints: extraction (text, links, images, metadata, JavaScript pages), image analysis, search, quick research and deep research.",
-      "Quick research: a concise answer to a factual question, with 3 to 15 cited sources and a confidence level.",
-      "Deep research: a structured report with sections and bibliography, 10 to 50 sources, streamed or as JSON.",
-      "Adjustable source strategies: open, priority, exclusive, complement, whitelist, blacklist.",
-      "An MCP server exposes seven tools that call the API: extraction, search, image analysis, quick research, deep research, and deep research started in the background then followed.",
-      "The language-model provider is configurable; starts with docker compose; MIT licence."
-    ],
-    "limites": [
-      "Times stated in the README: extraction in 2 to 5 s, deep research in 30 to 300 s depending on complexity."
-    ],
-    "faq": [
+    "sur": "MCP service",
+    "h1": "Web extraction and search for AI agents",
+    "chapo": "An API that lets an AI agent extract a page’s content, analyse an image and search the web, from a simple result to a sourced report.",
+    "actions": [
       {
-        "q": "How many routes?",
-        "a": "Five: extraction, image analysis, search, quick research and deep research."
+        "texte": "Get started",
+        "href": "#s-demarrer-3"
       },
       {
-        "q": "How long does a search take?",
-        "a": "According to the README: 2 to 5 s for an extraction, 30 to 300 s for a deep-research run."
-      },
-      {
-        "q": "Which licence?",
-        "a": "MIT."
+        "texte": "Source code",
+        "href": "https://github.com/nic01asFr/webtools"
       }
     ],
-    "tags": [
-      "MCP server",
-      "REST API",
-      "FastAPI",
-      "Sourced research",
-      "MIT"
-    ],
-    "brancher": {
-      "texte": "The API (port 8000) and the MCP server (port 8090) run in two separate Python environments, their dependencies being incompatible. The connector is declared at the MCP server’s public address followed by /mcp; authorisation goes through OAuth 2.1, then the deployment’s access key (MCP_ACCESS_TOKEN).",
-      "code": "https://<mcp-server-address>/mcp"
-    }
+    "sections": [
+      {
+        "slot": "promesse",
+        "titre": "The web, readable by an agent",
+        "texte": [
+          "An AI agent reads a page, analyses an image or runs a search, and every answer cites its sources.",
+          "For anyone who wants to give an AI agent access to the web: read a page, analyse an image, search and write a sourced summary."
+        ]
+      },
+      {
+        "slot": "capacites",
+        "titre": "What it does",
+        "chiffres": [
+          {
+            "valeur": "{{outils}}",
+            "libelle": "MCP tools, calling the API"
+          }
+        ],
+        "points": [
+          {
+            "texte": "Five endpoints: extraction (text, links, images, metadata, JavaScript pages), image analysis, search, quick research and deep research."
+          },
+          {
+            "texte": "Quick research: a concise answer to a factual question, with 3 to 15 cited sources and a confidence level."
+          },
+          {
+            "texte": "Deep research: a structured report with sections and bibliography, 10 to 50 sources, streamed or as JSON."
+          },
+          {
+            "texte": "Adjustable source strategies: open, priority, exclusive, complement, whitelist, blacklist."
+          },
+          {
+            "texte": "An MCP server exposes seven tools that call the API: extraction, search, image analysis, quick research, deep research, and deep research started in the background then followed."
+          },
+          {
+            "texte": "The language-model provider is configurable; starts with docker compose; MIT licence."
+          }
+        ]
+      },
+      {
+        "slot": "parcours",
+        "titre": "How it works",
+        "etapes": [
+          {
+            "texte": "Extraction reads a page (including JavaScript pages) and pulls out its text, links, images and metadata."
+          },
+          {
+            "texte": "Quick research answers a factual question with cited sources and a confidence level."
+          },
+          {
+            "texte": "Deep research produces a structured report with a bibliography, streamed or as JSON."
+          },
+          {
+            "texte": "Source strategies make it possible to favour, exclude or restrict sites."
+          }
+        ]
+      },
+      {
+        "slot": "demarrer",
+        "titre": "Get started",
+        "texte": [
+          "The API (port 8000) and the MCP server (port 8090) run in two separate Python environments, their dependencies being incompatible. The connector is declared at the MCP server’s public address followed by /mcp; authorisation goes through OAuth 2.1, then the deployment’s access key (MCP_ACCESS_TOKEN)."
+        ],
+        "code": [
+          {
+            "titre": "Run (Docker)",
+            "texte": "cp .env.example .env\nWEBTOOLS_COMMIT=$(git rev-parse HEAD) docker compose build\ndocker compose up -d\ncurl http://localhost:8000/health"
+          },
+          {
+            "titre": "Connector address",
+            "texte": "https://<adresse-du-serveur-mcp>/mcp"
+          }
+        ]
+      },
+      {
+        "slot": "savoir",
+        "titre": "Limits and status",
+        "points": [
+          {
+            "texte": "Times stated in the README: extraction in 2 to 5 s, deep research in 30 to 300 s depending on complexity."
+          }
+        ],
+        "faq": [
+          {
+            "q": "How many routes?",
+            "r": "Five: extraction, image analysis, search, quick research and deep research."
+          },
+          {
+            "q": "How long does a search take?",
+            "r": "According to the README: 2 to 5 s for an extraction, 30 to 300 s for a deep-research run."
+          },
+          {
+            "q": "Which licence?",
+            "r": "MIT."
+          }
+        ]
+      }
+    ]
   }
 }
