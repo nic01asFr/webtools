@@ -11,9 +11,6 @@ class ExtractCall:
     """Une extraction demandee."""
 
     url: str
-    prompt: str | None
-    extraction_type: str
-    llm_client: Any
     options: Any
 
 
@@ -42,12 +39,9 @@ class FakeExtractorManager:
     async def extract(
         self,
         url: str,
-        prompt: str | None = None,
-        extraction_type: str = "general",
-        llm_client: Any = None,
         options: Any = None,
     ) -> WebResult:
-        self.calls.append(ExtractCall(url, prompt, extraction_type, llm_client, options))
+        self.calls.append(ExtractCall(url, options))
         page = self.pages.get(url)
         if page is None:
             return WebResult.from_error(url=url, error_message="page inconnue du faux extracteur")

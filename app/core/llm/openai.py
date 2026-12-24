@@ -10,8 +10,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
-from langchain_core.language_models import BaseChatModel
-from langchain_openai import ChatOpenAI
 from openai import AsyncOpenAI, BadRequestError
 
 from .base import (
@@ -153,9 +151,9 @@ class OpenAILLMClient(BaseLLMClient):
         Isole dans une methode car le client doit pouvoir etre reconstruit :
         get_llm_client() renvoie une instance PARTAGEE par tout le service, et
         son transport httpx se retrouvait ferme en cours de pipeline sans que
-        notre close() soit jamais appele (tracage en place, 0 appel observe) -
-        vraisemblablement a la sortie d'un contexte asynchrone de Playwright /
-        browser-use. Tous les appels suivants echouaient alors en
+        notre close() soit jamais appele (tracage en place, 0 appel observe),
+        vraisemblablement par l'ancien agent navigateur (retire en 4.0.0).
+        Tous les appels suivants echouaient alors en
         "Cannot send a request, as the client has been closed", remonte en
         "Connection error" generique par le SDK.
         """
@@ -298,8 +296,8 @@ class OpenAILLMClient(BaseLLMClient):
         ete ferme pendant l'appel.
 
         Observe en production (12/11/2026) : le client partage etait trouve
-        ferme a la fin de chaque tache de l'agent navigateur browser-use, qui
-        appelle gc.collect() en se terminant. _ensure_open le reconstruit avant
+        ferme a la fin de chaque tache de l'agent navigateur (retire en 4.0.0),
+        qui appelait gc.collect() en se terminant. _ensure_open le reconstruit avant
         chaque appel, mais un appel deja en vol echouait ("Cannot send a
         request, as the client has been closed"), par exemple les embeddings
         d'une section. La cause exacte de la fermeture n'est pas etablie ; le
@@ -527,26 +525,6 @@ class OpenAILLMClient(BaseLLMClient):
             raise LLMSchemaError(
                 f"Sortie structuree '{schema_name}' invalide malgre le schema force: {e}"
             ) from e
-
-    def get_langchain_wrapper(self) -> BaseChatModel:
-        """
-        Retourne un wrapper LangChain pour browser-use.
-
-        OpenAI est nativement supporté par LangChain via ChatOpenAI. La cle et
-        l'URL sont passees en arguments : aucune ecriture dans os.environ.
-
-        Returns:
-            ChatOpenAI compatible avec browser-use
-        """
-        kwargs = {
-            "api_key": self.api_key,
-            "model": self.model
-        }
-
-        if self.base_url:
-            kwargs["base_url"] = self.base_url
-
-        return ChatOpenAI(**kwargs)
 
     async def _aclose(self) -> None:
         """Ferme le client SDK et son pool HTTP."""

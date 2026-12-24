@@ -4,10 +4,10 @@ PYTHON ?= python
 MCP_PYTHON ?= python
 
 help: ## Affiche cette aide
-	@echo "Deux environnements Python distincts (leurs dependances sont incompatibles, C81) :"
+	@echo "Deux environnements Python distincts (chacun ses dependances) :"
 	@echo "  API : make dev-install PYTHON=<python du venv API>"
 	@echo "  MCP : make install-mcp MCP_PYTHON=<python du venv MCP>"
-	@echo "Ne jamais melanger les deux dans un meme venv : '.[mcp]' reintroduirait browser-use."
+	@echo "Le serveur MCP n'a pas besoin des dependances de l'API : installer requirements-mcp.lock seul."
 	@echo "'make check' verifie l'API ; 'make check-mcp' verifie le serveur MCP."
 	@echo
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'

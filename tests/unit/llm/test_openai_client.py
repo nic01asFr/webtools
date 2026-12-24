@@ -238,17 +238,6 @@ async def test_client_ferme_est_reconstruit() -> None:
     await client.force_close()
 
 
-def test_langchain_wrapper_n_ecrit_pas_dans_environ(monkeypatch) -> None:
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    client = make_client(json_transport(chat_payload("ok")))
-    wrapper = client.get_langchain_wrapper()
-    assert "OPENAI_API_KEY" not in os.environ
-    assert "OPENAI_BASE_URL" not in os.environ
-    assert wrapper.openai_api_key.get_secret_value() == "cle-test"
-    assert wrapper.openai_api_base == "https://llm.test/api"
-
-
 def test_capacites_declarees() -> None:
     client = make_client(json_transport(chat_payload("ok")))
     assert client.supports_structured and client.supports_embeddings and client.supports_vision

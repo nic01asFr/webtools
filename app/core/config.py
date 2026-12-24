@@ -11,7 +11,7 @@ class Settings(BaseSettings):
 
     # API Configuration
     api_title: str = "WebTools API"
-    api_version: str = "3.0.0"
+    api_version: str = "4.0.0"
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
@@ -33,7 +33,6 @@ class Settings(BaseSettings):
     # Albert
     albert_api_url: str = "https://albert.api.etalab.gouv.fr"
     albert_api_key: str = ""
-    albert_model: str = "AgentPublic/llama3-instruct-8b"
 
     # OpenAI
     openai_api_key: str = ""
@@ -41,13 +40,7 @@ class Settings(BaseSettings):
     # Anthropic
     anthropic_api_key: str = ""
 
-    # Playwright Configuration
-    playwright_headless: bool = True
-    playwright_timeout: int = 45000  # milliseconds
-
     # Extraction Configuration
-    default_extraction_timeout: int = 45  # seconds
-    max_retries: int = 3
     enable_caching: bool = True
     cache_ttl_seconds: int = 3600
 

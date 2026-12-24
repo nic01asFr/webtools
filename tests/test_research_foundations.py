@@ -268,7 +268,7 @@ async def test_fake_extractor_pages_et_echecs() -> None:
     manager = FakeExtractorManager({"https://x.org/a": "contenu"})
     manager.add_page("https://x.org/b", "autre", title="Titre B")
 
-    ok = await manager.extract(url="https://x.org/a", llm_client=None)
+    ok = await manager.extract(url="https://x.org/a")
     assert (ok.success, ok.content, ok.title) == (True, "contenu", "https://x.org/a")
     titled = await manager.extract("https://x.org/b")
     assert titled.title == "Titre B"

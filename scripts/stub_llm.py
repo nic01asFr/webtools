@@ -19,7 +19,6 @@ from typing import Any
 
 from app.core.llm.base import BaseLLMClient
 from app.core.llm.factory import LLMFactory
-from langchain_core.language_models import BaseChatModel
 
 STUB_PROVIDER = "stub"
 
@@ -202,9 +201,6 @@ class StubLLMClient(BaseLLMClient):
             raw = (digest * (self.embed_dim // len(digest) + 1))[: self.embed_dim]
             vectors.append([(b - 127.5) / 127.5 for b in raw])
         return vectors
-
-    def get_langchain_wrapper(self) -> BaseChatModel:
-        raise NotImplementedError("StubLLMClient n'expose pas de wrapper LangChain")
 
     async def _aclose(self) -> None:
         return None

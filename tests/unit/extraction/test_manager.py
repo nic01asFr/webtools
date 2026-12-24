@@ -4,11 +4,13 @@ Aucun reseau ni navigateur : les extracteurs sont remplaces par des doublures.
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
 from app.api.models import ExtractionOptions, WebResult
 from app.manager import ExtractorManager, is_site_root_or_feed
+from app.utils.url_safety import UnsafeURLError
 from pydantic import ValidationError
 
 ARTICLE = "https://example.com/blog/un-article"
@@ -16,7 +18,7 @@ ROOT = "https://example.com/"
 
 
 class FakeTier:
-    """Doublure d'un palier : try_extract (pdf, rss) et extract (direct, agent)."""
+    """Doublure d'un palier : try_extract (pdf, rss) et extract (direct)."""
 
     def __init__(self, result: WebResult | None = None, delay: float = 0.0):
         self.result = result
@@ -32,7 +34,7 @@ class FakeTier:
             await asyncio.sleep(self.delay)
         return self.result.model_copy(deep=True) if self.result else None
 
-    async def extract(self, url, prompt, llm_client=None, options=None) -> WebResult:
+    async def extract(self, url, options=None) -> WebResult:
         self.calls += 1
         self.options = options
         if self.delay:
@@ -46,12 +48,11 @@ def ok(url: str, content: str = "contenu", **metadata: Any) -> WebResult:
     )
 
 
-def make_manager(pdf=None, rss=None, direct=None, agent=None, **kwargs: Any) -> ExtractorManager:
+def make_manager(pdf=None, rss=None, direct=None, **kwargs: Any) -> ExtractorManager:
     manager = ExtractorManager(cache_ttl_seconds=300, enable_caching=True, **kwargs)
     manager.pdf_extractor = pdf or FakeTier(None)
     manager.rss_extractor = rss or FakeTier(None)
     manager.direct_extractor = direct or FakeTier(ok(ARTICLE))
-    manager.agent_extractor = agent or FakeTier(ok(ARTICLE))
     return manager
 
 
@@ -63,8 +64,27 @@ def _no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("app.utils.url_safety.assert_safe_url_async", _ok, raising=False)
 
 
-class FakeLLM:
-    pass
+class RedirectedPage:
+    """Page dont la navigation est redirigee vers une adresse interne."""
+
+    async def route(self, pattern: str, handler: Any) -> None:
+        self.handler = handler
+
+    async def goto(self, url: str, **kwargs: Any) -> None:
+        class Route:
+            aborted = False
+
+            async def continue_(self) -> None:
+                pass
+
+            async def abort(self, reason: str = "") -> None:
+                self.aborted = True
+
+        for target in (url, "http://10.0.0.1/admin"):
+            route = Route()
+            await self.handler(route, type("R", (), {"url": target})())
+            if route.aborted:
+                raise RuntimeError("net::ERR_BLOCKED_BY_CLIENT")
 
 
 # --- palier producteur ---------------------------------------------------
@@ -85,18 +105,37 @@ async def test_tier_rss() -> None:
 
 async def test_tier_direct() -> None:
     manager = make_manager()
-    result = await manager.extract(ARTICLE, options=ExtractionOptions(use_agent=False))
+    result = await manager.extract(ARTICLE, options=ExtractionOptions())
     assert result.metadata["extraction_tier"] == "direct"
 
 
-async def test_tier_agent_et_tier_pose_par_l_agent_respecte() -> None:
-    manager = make_manager(agent=FakeTier(ok(ARTICLE)))
-    result = await manager.extract(ARTICLE, llm_client=FakeLLM())
-    assert result.metadata["extraction_tier"] == "agent"
+async def test_redirection_interne_bloquee_sans_autre_navigation(monkeypatch) -> None:
+    # Faille corrigee : apres ce refus, l'agent navigateur rouvrait la meme
+    # URL sans la garde SSRF.
+    from app.extractors import direct_extractor
+    from app.extractors.direct_extractor import DirectExtractor
 
-    manager = make_manager(agent=FakeTier(ok(ARTICLE, extraction_tier="llm")))
-    result = await manager.extract(ARTICLE, llm_client=FakeLLM())
-    assert result.metadata["extraction_tier"] == "llm"
+    pages: list[RedirectedPage] = []
+
+    @asynccontextmanager
+    async def factory(headless: bool = True):
+        pages.append(RedirectedPage())
+        yield pages[-1]
+
+    async def installed() -> bool:
+        return True
+
+    async def guard(url: str, resolver=None) -> None:
+        if "10.0.0.1" in url:
+            raise UnsafeURLError("interne")
+
+    monkeypatch.setattr(direct_extractor, "ensure_playwright_installed", installed)
+    monkeypatch.setattr(direct_extractor, "_playwright_page", factory)
+    monkeypatch.setattr("app.core.browser.playwright_manager.assert_safe_url_async", guard)
+    manager = make_manager(direct=DirectExtractor())
+    result = await manager.extract(ARTICLE)
+    assert not result.success and "interne" in result.error
+    assert len(pages) == 1
 
 
 # --- rss_tier_root_only --------------------------------------------------
@@ -105,7 +144,7 @@ async def test_tier_agent_et_tier_pose_par_l_agent_respecte() -> None:
 async def test_rss_sert_une_url_d_article_si_le_drapeau_est_coupe() -> None:
     rss = FakeTier(ok(ARTICLE, "liste des titres"))
     manager = make_manager(rss=rss)
-    opts = ExtractionOptions(use_agent=False, rss_tier_root_only=False)
+    opts = ExtractionOptions(rss_tier_root_only=False)
     result = await manager.extract(ARTICLE, options=opts)
     assert result.metadata["extraction_tier"] == "rss"
 
@@ -114,7 +153,7 @@ async def test_drapeau_rss_root_only_n_appelle_pas_le_flux_pour_un_article() -> 
     rss = FakeTier(ok(ARTICLE, "liste des titres"))
     direct = FakeTier(ok(ARTICLE, "texte de l'article"))
     manager = make_manager(rss=rss, direct=direct)
-    opts = ExtractionOptions(use_agent=False, rss_tier_root_only=True)
+    opts = ExtractionOptions(rss_tier_root_only=True)
     result = await manager.extract(ARTICLE, options=opts)
     assert rss.calls == 0
     assert result.content == "texte de l'article"
@@ -148,24 +187,19 @@ def test_url_d_article_n_est_ni_racine_ni_flux() -> None:
 # --- cache ---------------------------------------------------------------
 
 
-async def test_cache_distingue_prompt_et_options() -> None:
+async def test_cache_distingue_les_options() -> None:
     direct = FakeTier(ok(ARTICLE))
     manager = make_manager(direct=direct)
-    opts = ExtractionOptions(use_agent=False)
-    await manager.extract(ARTICLE, prompt="a", options=opts)
-    await manager.extract(ARTICLE, prompt="a", options=opts)
+    await manager.extract(ARTICLE, options=ExtractionOptions())
+    await manager.extract(ARTICLE, options=ExtractionOptions())
     assert direct.calls == 1
-    await manager.extract(ARTICLE, prompt="b", options=opts)
+    await manager.extract(ARTICLE, options=ExtractionOptions(try_rss_first=False))
     assert direct.calls == 2
-    await manager.extract(
-        ARTICLE, prompt="a", options=ExtractionOptions(use_agent=False, headless=False)
-    )
-    assert direct.calls == 3
 
 
 async def test_cache_rend_une_copie() -> None:
     manager = make_manager()
-    opts = ExtractionOptions(use_agent=False)
+    opts = ExtractionOptions()
     first = await manager.extract(ARTICLE, options=opts)
     first.content = "modifie par l'appelant"
     first.metadata["x"] = 1
@@ -177,48 +211,35 @@ async def test_cache_rend_une_copie() -> None:
 
 async def test_cache_borne_en_taille() -> None:
     manager = make_manager(cache_max_entries=3)
-    opts = ExtractionOptions(use_agent=False)
+    opts = ExtractionOptions()
     for i in range(10):
         await manager.extract(f"https://example.com/p{i}", options=opts)
     assert len(manager._cache) == 3
 
 
-async def test_options_de_l_appelant_non_modifiees() -> None:
-    manager = make_manager()
-    opts = ExtractionOptions(use_agent=True)
-
-    async def boom() -> None:
-        raise ValueError("pas de cle")
-
-    manager._create_default_llm_client = boom  # type: ignore[assignment]
-    await manager.extract(ARTICLE, options=opts)
-    assert opts.use_agent is True
-
-
 # --- ExtractionOptions ---------------------------------------------------
 
 
-def test_options_refusent_les_champs_inconnus() -> None:
+@pytest.mark.parametrize(
+    "champ", ["extract_images", "use_agent", "single_llm_pass_enabled", "headless", "enable_ocr"]
+)
+def test_options_refusent_les_champs_inconnus_ou_retires(champ: str) -> None:
     with pytest.raises(ValidationError):
-        ExtractionOptions(extract_images=False)
+        ExtractionOptions(**{champ: False})
 
 
 def test_options_defauts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("WEBTOOLS_PIPELINE_RSS_TIER_ROOT_ONLY", raising=False)
-    monkeypatch.delenv("WEBTOOLS_PIPELINE_SINGLE_LLM_PASS_ENABLED", raising=False)
     opts = ExtractionOptions()
     # C56 : un article n'est plus servi par le flux RSS de son site.
     assert opts.rss_tier_root_only is True
-    assert opts.single_llm_pass_enabled is True
     assert opts.try_rss_first is True
 
 
 def test_options_suivent_la_configuration_du_deploiement(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("WEBTOOLS_PIPELINE_RSS_TIER_ROOT_ONLY", "0")
-    monkeypatch.setenv("WEBTOOLS_PIPELINE_SINGLE_LLM_PASS_ENABLED", "0")
     opts = ExtractionOptions()
     assert opts.rss_tier_root_only is False
-    assert opts.single_llm_pass_enabled is False
     # Une valeur explicite de l'appelant prime toujours.
     assert ExtractionOptions(rss_tier_root_only=True).rss_tier_root_only is True
 
@@ -230,13 +251,9 @@ async def test_budget_borne_un_palier_lent() -> None:
     direct = FakeTier(ok(ARTICLE), delay=30)
     manager = make_manager(direct=direct)
     opts = ExtractionOptions.model_construct(
-        use_agent=False,
         timeout=0.3,
-        headless=True,
         try_rss_first=True,
         rss_tier_root_only=False,
-        single_llm_pass_enabled=True,
-        enable_ocr=False,
     )
     loop = asyncio.get_running_loop()
     start = loop.time()
@@ -267,13 +284,9 @@ async def test_budget_partage_entre_paliers() -> None:
     manager = make_manager(pdf=pdf, rss=rss, direct=direct)
     manager._clock = lambda: now[0]
     opts = ExtractionOptions.model_construct(
-        use_agent=False,
         timeout=0.6,
-        headless=True,
         try_rss_first=True,
         rss_tier_root_only=False,
-        single_llm_pass_enabled=True,
-        enable_ocr=False,
     )
     result = await manager.extract(ARTICLE, options=opts)
     # 0.4 + 0.4 > 0.6 : le budget est epuise apres le RSS, le direct n'est
@@ -298,7 +311,7 @@ async def test_paliers_suivants_recoivent_le_temps_restant() -> None:
 
     manager.rss_extractor = SlowRss(None)
     await manager.extract(
-        ARTICLE, options=ExtractionOptions(use_agent=False, timeout=45, rss_tier_root_only=False)
+        ARTICLE, options=ExtractionOptions(timeout=45, rss_tier_root_only=False)
     )
     assert direct.options["timeout"] == pytest.approx(25.0)
 
@@ -308,7 +321,7 @@ async def test_echec_pdf_explicite_rendu_tel_quel_sans_autres_paliers() -> None:
     rss = FakeTier(ok(ARTICLE))
     direct = FakeTier(ok(ARTICLE))
     manager = make_manager(pdf=FakeTier(echec), rss=rss, direct=direct)
-    result = await manager.extract(ARTICLE, options=ExtractionOptions(use_agent=False))
+    result = await manager.extract(ARTICLE, options=ExtractionOptions())
     assert not result.success
     assert result.error == "telechargement PDF impossible"
     assert rss.calls == 0 and direct.calls == 0
@@ -325,7 +338,7 @@ def refused(url: str, status: int = 403) -> WebResult:
 async def test_domaine_qui_refuse_n_est_plus_sollicite() -> None:
     direct = FakeTier(refused("https://bloque.org/a"))
     manager = make_manager(direct=direct)
-    opts = ExtractionOptions(use_agent=False)
+    opts = ExtractionOptions()
     for page in ("a", "b"):
         assert not (await manager.extract(f"https://www.bloque.org/{page}", options=opts)).success
     assert direct.calls == 2
@@ -339,7 +352,7 @@ async def test_domaine_qui_refuse_n_est_plus_sollicite() -> None:
 async def test_page_absente_n_est_pas_un_refus() -> None:
     direct = FakeTier(refused("https://site.org/a", status=404))
     manager = make_manager(direct=direct)
-    opts = ExtractionOptions(use_agent=False)
+    opts = ExtractionOptions()
     for page in ("a", "b", "c"):
         await manager.extract(f"https://site.org/{page}", options=opts)
     assert direct.calls == 3
@@ -372,6 +385,6 @@ async def test_le_palier_pdf_recoit_le_budget_restant() -> None:
             return ok(url)
 
     manager = make_manager(pdf=PdfSpy(None))
-    result = await manager.extract(ARTICLE, options=ExtractionOptions(use_agent=False, timeout=45))
+    result = await manager.extract(ARTICLE, options=ExtractionOptions(timeout=45))
     assert result.success
     assert 44 < seen["budget_s"] <= 45

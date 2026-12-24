@@ -5,7 +5,6 @@ Interface de base pour les extractors de contenu web.
 from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional
 from app.api.models import WebResult
-from app.core.llm.base import BaseLLMClient
 
 
 class BaseExtractor(ABC):
@@ -15,8 +14,6 @@ class BaseExtractor(ABC):
     async def extract(
         self,
         url: str,
-        prompt: str,
-        llm_client: Optional[BaseLLMClient] = None,
         options: Optional[Dict[str, Any]] = None
     ) -> WebResult:
         """
@@ -24,8 +21,6 @@ class BaseExtractor(ABC):
 
         Args:
             url: URL à extraire
-            prompt: Prompt pour guider l'extraction
-            llm_client: Client LLM à utiliser (optionnel selon l'extractor)
             options: Options additionnelles pour l'extraction
 
         Returns:

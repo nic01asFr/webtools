@@ -3,7 +3,7 @@ Modèles de données pour l'API WebExtract.
 """
 
 from typing import Optional, Dict, Any, Literal, List
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
 
 class LLMConfig(BaseModel):
@@ -48,10 +48,6 @@ class ExtractionOptions(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    use_agent: bool = Field(
-        default_factory=lambda: _pipeline_default("extraction_use_agent"),
-        description="Utiliser l'agent IA ou extraction directe seulement"
-    )
     timeout: int = Field(
         default=45,
         ge=5,
@@ -66,23 +62,12 @@ class ExtractionOptions(BaseModel):
         default_factory=lambda: _pipeline_default("rss_tier_root_only"),
         description="Ne tenter le palier RSS que pour la racine du site ou un flux"
     )
-    single_llm_pass_enabled: bool = Field(
-        default_factory=lambda: _pipeline_default("single_llm_pass_enabled"),
-        description="Reecrire par un appel LLM unique un contenu direct de 100 a 500 caracteres; "
-                    "faux : rendre le texte extrait tel quel"
-    )
-    headless: bool = Field(
-        default=True,
-        description="Utiliser le navigateur en mode headless"
-    )
-    enable_ocr: bool = Field(
-        default=False,
-        description="Activer l'extraction OCR pour les images"
-    )
 
 
 class ExtractRequest(BaseModel):
     """Requête d'extraction de contenu web."""
+
+    model_config = ConfigDict(extra="forbid")
 
     url: str = Field(
         max_length=2048,
@@ -91,7 +76,7 @@ class ExtractRequest(BaseModel):
     prompt: Optional[str] = Field(
         default=None,
         max_length=4000,
-        description="Prompt personnalisé pour l'extraction (optionnel)"
+        description="Consigne appliquée au texte extrait par un appel LLM : `content` est alors sa réponse. Absent : texte de la page, sans LLM"
     )
 
     @field_validator("url")
@@ -99,12 +84,7 @@ class ExtractRequest(BaseModel):
     def validate_url_format(cls, v: str) -> str:
         """
         Rejette en amont (422 immediat) toute URL syntaxiquement invalide,
-        avant de declencher le pipeline d'extraction (RSS -> direct ->
-        LLM -> agent). Sans ce garde-fou, une URL vide ou malformee finit
-        par engager l'agent IA complet en pure perte - observe en test :
-        cout et temps gaspilles, voire comportement errant de l'agent qui
-        tente d'interpreter une chaine non-URL comme une intention de
-        recherche.
+        avant de declencher la chaine d'extraction.
         """
         v = (v or "").strip()
         if not v:
@@ -114,38 +94,21 @@ class ExtractRequest(BaseModel):
         if len(v) < 12:  # http://a.bc minimum plausible
             raise ValueError("URL trop courte pour être valide")
         return v
-    extraction_type: Literal["general", "article", "product", "repository", "documentation"] = Field(
-        default="general",
-        description="Type d'extraction à effectuer"
-    )
     llm_config: Optional[LLMConfig] = Field(
         default=None,
-        description="Configuration du LLM (optionnel, utilise la config par défaut si non fourni)"
+        description="LLM qui applique `prompt` (celui du service par défaut) ; refusé sans `prompt`"
     )
     options: Optional[ExtractionOptions] = Field(
         default=None,
         description="Options d'extraction (optionnel)"
     )
 
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "url": "https://example.com/article",
-                "prompt": "Extrait le contenu principal de cet article",
-                "extraction_type": "article",
-                "llm_config": {
-                    "provider": "openai",
-                    "api_key": "sk-...",
-                    "model": "gpt-4o"
-                },
-                "options": {
-                    "use_agent": True,
-                    "timeout": 45,
-                    "headless": True,
-                    "enable_ocr": False
-                }
-            }
-        }
+    @model_validator(mode="after")
+    def llm_config_exige_prompt(self) -> "ExtractRequest":
+        """Sans consigne, aucun LLM n'est appele : la configuration serait sans effet."""
+        if self.llm_config is not None and not (self.prompt or "").strip():
+            raise ValueError("llm_config n'a d'effet qu'avec prompt")
+        return self
 
 
 class WebResult(BaseModel):
@@ -231,22 +194,23 @@ class ExtractResponse(BaseModel):
             error=result.error
         )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "success": True,
                 "url": "https://example.com/article",
-                "content_type": "article",
+                "content_type": "webpage",
                 "title": "Titre de l'article",
                 "content": "Contenu extrait de l'article...",
                 "metadata": {
-                    "extraction_method": "agent",
-                    "extraction_duration_ms": 3500,
+                    "extraction_method": "direct_playwright_trafilatura",
+                    "extraction_tier": "direct",
                     "content_length": 5000
                 },
                 "error": None
             }
-        }
+        },
+    )
 
 
 class HealthResponse(BaseModel):
@@ -307,8 +271,9 @@ class VisionRequest(BaseModel):
         description="Nombre maximum de tokens dans la réponse"
     )
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
             "example": {
                 "image_url": "https://example.com/image.png",
                 "prompt": "Décris cette image en détail",
@@ -316,7 +281,8 @@ class VisionRequest(BaseModel):
                 "temperature": 0.15,
                 "max_tokens": 500
             }
-        }
+        },
+    )
 
 
 class VisionResponse(BaseModel):
@@ -354,6 +320,9 @@ class VisionResponse(BaseModel):
 
 class SearchRequest(BaseModel):
     """Requête de recherche web simple."""
+
+    model_config = ConfigDict(extra="forbid")
+
     query: str = Field(..., description="Requête de recherche", max_length=500)
     max_results: int = Field(default=10, ge=1, le=50)
     language: str = Field(default="fr", max_length=16)
@@ -387,6 +356,9 @@ class SearchResponse(BaseModel):
 
 class QuickResearchRequest(BaseModel):
     """Requete de recherche rapide documentee."""
+
+    model_config = ConfigDict(extra="forbid")
+
     query: str = Field(..., description="Question factuelle", min_length=5, max_length=2000)
     max_sources: int = Field(default=5, ge=1, le=15)
     include_source_content: bool = Field(

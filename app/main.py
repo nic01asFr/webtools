@@ -50,16 +50,9 @@ async def lifespan(app: FastAPI):
     # code en dur, pour rester juste si la configuration change. Best-effort -
     # un echec laisse le catalogue vide et les recherches se font sans
     # selection, comme avant.
-    import os
     from app.core.config import get_searxng_base_url
     from app.services.engine_catalog import engine_catalog
     await engine_catalog.load(get_searxng_base_url())
-
-    # browser-use 0.1.41 verifie OPENAI_API_KEY dans l'environnement avant de
-    # lancer un agent ; le client LLM ne l'y ecrit plus (C54). On la derive
-    # une fois ici de la cle du service, sans ecraser une valeur explicite.
-    if os.environ.get("DEFAULT_LLM_API_KEY"):
-        os.environ.setdefault("OPENAI_API_KEY", os.environ["DEFAULT_LLM_API_KEY"])
 
     yield
 
@@ -81,11 +74,10 @@ Tous exigent l'en-tête `X-API-Key`. Le LLM par défaut est un modèle compatibl
 OpenAI hébergé sur SSPCloud (`qwen3-6-35b-moe`) ; la recherche passe par SearXNG.
 
 ### `/api/v1/extract`
-**Entrée** : `url`, et en option `prompt`, `extraction_type`
-(`general`, `article`, `product`, `repository`, `documentation`), `llm_config`
-(LLM propre à la requête) et `options` (`use_agent`, `timeout` de 5 à 300 s,
-`try_rss_first`, `rss_tier_root_only`, `single_llm_pass_enabled`, `headless`,
-`enable_ocr`).
+**Entrée** : `url`, et en option `prompt` (consigne appliquée au texte extrait
+par un appel LLM), `llm_config` (LLM qui applique la consigne, refusé sans
+`prompt`) et `options` (`timeout` de 5 à 300 s, `try_rss_first`,
+`rss_tier_root_only`).
 **Sortie** : `success`, `url`, `content_type`, `title`, `content`, `metadata`,
 `error`. Les adresses non publiques sont refusées.
 

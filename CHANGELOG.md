@@ -1,5 +1,45 @@
 # Changelog - Webtools API
 
+## [4.0.0] - 2026-12-24
+
+### Changements incompatibles
+
+- **Agent navigateur retiré** (`browser-use` et `langchain-*`). Après le refus
+  d'une redirection vers une adresse interne, il rouvrait la même URL sans la
+  garde SSRF ; il envoyait une télémétrie à un tiers. En production, il n'a
+  abouti sur aucune des 9 pages où il a été lancé.
+- **`/api/v1/extract`**. Champs retirés et désormais refusés (422) :
+  `extraction_type`, `options.use_agent`, `options.single_llm_pass_enabled`,
+  `options.headless`, `options.enable_ocr`. Les trois premiers ne servaient
+  qu'à l'agent et à la réécriture d'une page par le LLM, `enable_ocr` n'était
+  lu nulle part. `metadata.llm_disponible` disparaît.
+- **`prompt` a maintenant un effet** : un appel LLM applique la consigne au
+  texte de la page et `content` porte sa réponse (`metadata.prompt_applied`).
+  Auparavant, une page lue normalement ignorait la consigne en silence.
+  `llm_config` est refusé sans `prompt`, sans lequel aucun LLM n'est appelé.
+- **Champs inconnus refusés (422)** aussi sur `/extract`, `/vision`, `/search`
+  et `/research/quick`, comme sur `/research/deep`.
+- **Drapeaux retirés** : `WEBTOOLS_PIPELINE_EXTRACTION_USE_AGENT` et
+  `WEBTOOLS_PIPELINE_SINGLE_LLM_PASS_ENABLED`. Variables retirées, jamais lues :
+  `PLAYWRIGHT_HEADLESS`, `PLAYWRIGHT_TIMEOUT`, `DEFAULT_EXTRACTION_TIMEOUT`,
+  `MAX_RETRIES`, `ALBERT_MODEL`. Les définir est sans effet.
+
+### Corrections
+
+- Serveur MCP : le rapport partiel d'une recherche lancée en arrière-plan est
+  rendu par `webtools_research_deep_status` au lieu d'être perdu.
+- `/research/quick` : pages extraites en parallèle, source en échec remplacée
+  par le résultat suivant, page trop lente écartée et signalée
+  (`delai_depasse`), réponse ou erreur 504 avant les 120 s du client MCP.
+
+### Dépendances
+
+- 55 paquets au lieu de 144 dans `requirements.lock` ; torch et son index
+  dédié ne sont plus nécessaires. `pip-audit` : 83 alertes avant, aucune après.
+- PDF lus par PDFium (`pypdfium2`) au lieu de `pdfplumber`, `pypdf` en repli.
+  Sur 7 PDF des journaux de production : 2 à 23 fois plus rapide, 19 Mo contre
+  586 pour 120 pages, mots coupés en fin de ligne reconstitués.
+
 ## [3.0.0] - 2026-11-12
 
 Chantier de fiabilisation (`PLAN_FIABILISATION.md`, plus de 110 commits depuis

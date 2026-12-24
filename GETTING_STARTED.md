@@ -53,16 +53,14 @@ webtools se compose de trois services, identiques avec Docker
 | `webtools` | API FastAPI | dependances de `requirements.lock` |
 | `webtools-mcp` | serveur MCP, client HTTP de l'API | dependances de `requirements-mcp.lock` |
 
-L'API (`browser-use` impose `pydantic<2.11`) et le serveur MCP (`fastmcp`
-exige `pydantic>=2.12`) ne se resolvent pas dans un meme environnement : ne
-les installez jamais ensemble. L'image Docker contient les deux venvs
+Le serveur MCP n'importe rien de l'API : chacun a son environnement et son
+verrou. L'image Docker contient les deux venvs
 (`/opt/venv-api`, `/opt/venv-mcp`).
 
 Sans Docker, designez les interpreteurs par variables :
 
 ```bash
-python -m venv venv-api && venv-api/bin/pip install -r requirements.lock \
-    --extra-index-url https://download.pytorch.org/whl/cpu
+python -m venv venv-api && venv-api/bin/pip install -r requirements.lock
 python -m venv venv-mcp && venv-mcp/bin/pip install -r requirements-mcp.lock
 export WEBTOOLS_API_PYTHON=$PWD/venv-api/bin/python
 export WEBTOOLS_MCP_PYTHON=$PWD/venv-mcp/bin/python
@@ -90,28 +88,23 @@ UV="$T/venv/bin/uv"
 CIBLE="--python-platform x86_64-unknown-linux-gnu --python-version 3.11 --no-header"
 # API : dependances principales de pyproject.toml. Un verrou existant sert de
 # preference : seules les lignes qui doivent changer changent.
-# torch en roues CPU (le service ne fait aucun calcul GPU) : index PyTorch
-# supplementaire, et unsafe-best-match pour que uv y prenne torch==X+cpu. Sans
-# cela le verrou tire les roues CUDA (nvidia-*, triton : plus de 3 Go).
-"$UV" pip compile $CIBLE --extra-index-url https://download.pytorch.org/whl/cpu   --index-strategy unsafe-best-match -o requirements.lock pyproject.toml
+"$UV" pip compile $CIBLE -o requirements.lock pyproject.toml
 # MCP : liste de l'extra mcp de pyproject.toml, plus httpx
 printf '%s\n' 'fastmcp>=3.0.0' 'mcp>=1.0.0' 'starlette>=0.37.0' 'httpx>=0.27.2' > "$T/mcp.in"
 (cd "$T" && "$UV" pip compile $CIBLE -o "$R/requirements-mcp.lock" mcp.in)
 ```
 
-Puis remettre les commentaires d'en-tete des verrous (voir `git diff`),
-verifier qu'il ne reste ni `nvidia-*`, ni `cuda-*`, ni `triton` dans
-`requirements.lock` (`torch` doit valoir `X+cpu`), et verifier que les annotations `# via -r` ne contiennent pas de chemin local
+Puis remettre les commentaires d'en-tete des verrous (voir `git diff`) et
+verifier que les annotations `# via -r` ne contiennent pas de chemin local
 (elles doivent dire `-r mcp.in`). Controle sans installer, depuis un venv
-quelconque (les roues CUDA de torch pesent plus de 3 Go) :
+quelconque :
 
 ```bash
 pip download -r requirements-mcp.lock --platform manylinux2014_x86_64   --python-version 3.11 --implementation cp --only-binary=:all: --no-deps -d "$T/dl"
 ```
 
 Pour requirements.lock, ajouter une option `--platform manylinux_2_N_x86_64`
-par version de glibc utile (de `manylinux_2_17` a `manylinux_2_39` ; les roues
-nvidia-* utilisent `manylinux_2_18`, `manylinux_2_25`...).
+par version de glibc utile (de `manylinux_2_17` a `manylinux_2_39`).
 
 ### Construire l'image
 
@@ -199,7 +192,7 @@ curl http://localhost:8000/health
 
 curl -X POST "http://localhost:8000/api/v1/extract" \
   -H "X-API-Key: $CLE" -H "Content-Type: application/json" \
-  -d '{"url": "https://example.com", "extraction_type": "general"}'
+  -d '{"url": "https://example.com"}'
 
 curl -X POST "http://localhost:8000/api/v1/search" \
   -H "X-API-Key: $CLE" -H "Content-Type: application/json" \
@@ -216,7 +209,7 @@ app/
   research/                  configuration, contexte, citations, invariants, rejeu
     stages/                  une étape du pipeline par module
   core/                      configuration, clients LLM (llm/), navigateur (browser/)
-  extractors/                extraction directe, agent navigateur, PDF, RSS
+  extractors/                pages web, PDF, RSS
   services/                  client SearXNG, catalogue de moteurs
   manager.py                 chaîne d'extraction et cache
   utils/                     découpage en passages, langue, garde SSRF

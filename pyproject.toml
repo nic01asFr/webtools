@@ -1,6 +1,6 @@
 [project]
 name = "webtools-service"
-version = "3.0.0"
+version = "4.0.0"
 description = "Service autonome d'extraction de contenu web avec support multi-LLM"
 authors = [
     { name = "Webtools" }
@@ -14,27 +14,22 @@ dependencies = [
     "fastapi>=0.109.0",
     "uvicorn[standard]>=0.27.0",
 
-    # Browser Automation
-    "browser-use==0.1.41",
+    # Navigateur (pages dont le contenu depend de JavaScript)
     "playwright>=1.40.0",
 
-    # LLM Support. Les pins langchain-* et la borne pydantic<2.11 sont ceux
-    # que browser-use==0.1.41 impose (verifie par ses metadonnees) : ils ne
-    # sont pas un choix, et les relever casse la resolution.
-    "langchain-openai==0.3.11",
-    "langchain-anthropic==0.3.3",
-    "langchain-core==0.3.49",
-    "openai>=1.68.2",
+    # Clients LLM
+    "openai>=1.68.2,<2",
     "anthropic>=0.19.0",
 
     # Extraction de contenu (import direct dans direct_extractor.py, sans
     # try/except : sans cette declaration, un build propre produit une image
     # ou l'extraction directe plante sur le chemin nominal)
     "trafilatura>=2.0.0",
+    "lxml>=5.0.0",
 
-    # Extraction PDF (pdf_extractor.py) : sans eux tout PDF est rendu comme
-    # "probablement scanne" (C58)
-    "pdfplumber>=0.11.0",
+    # Extraction PDF (pdf_extractor.py) : PDFium, puis pypdf en repli. Sans eux
+    # tout PDF est rendu comme "probablement scanne" (C58)
+    "pypdfium2>=5.0.0",
     "pypdf>=4.0.0",
 
     # HTTP Clients (aiohttp et requests retires : jamais importes dans le
@@ -43,26 +38,19 @@ dependencies = [
     "httpx[http2]>=0.27.2",  # http2=True dans le client Albert (h2)
 
     # Data Validation
-    "pydantic>=2.10.4,<2.11",  # borne imposee par browser-use==0.1.41
-    "pydantic-settings==2.3.4",
+    "pydantic>=2.12",
+    "pydantic-settings>=2.3.4",
 
     # Utilities
-    "tenacity==8.2.3",
-    "filelock==3.12.2",
     "python-multipart>=0.0.6",
-    "beautifulsoup4>=4.12.0",
 
-    # Chargement de .env dans os.environ au demarrage (app/main.py) ; deja
-    # tire par browser-use, declare ici parce que le code l'importe.
+    # Chargement de .env dans os.environ au demarrage (app/main.py)
     "python-dotenv>=1.0.0",
 ]
 
 [project.optional-dependencies]
-# Serveur MCP (mcp_server.py). Environnement distinct de l'API : les mcp
-# recents (via fastmcp>=3) exigent pydantic>=2.12, incompatible avec
-# browser-use==0.1.41. Un extra s'ajoute aux dependances principales, donc
-# ".[mcp]" reintroduit browser-use et ne se resout pas : installer la liste
-# ci-dessous seule (make check-mcp la verifie), dans son propre venv.
+# Serveur MCP (mcp_server.py) : client HTTP de l'API, il n'importe rien de app/
+# et tourne dans son propre venv, installe depuis requirements-mcp.lock.
 mcp = [
     "fastmcp>=3.0.0",
     "mcp>=1.0.0",
@@ -74,6 +62,7 @@ dev = [
     "pytest-cov>=4.1.0",
     "httpx>=0.27.2",
     "ruff>=0.1.0",
+    "beautifulsoup4>=4.12.0",  # benchmarks/citecheck
 ]
 
 [build-system]

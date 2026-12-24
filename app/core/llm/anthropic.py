@@ -7,8 +7,6 @@ from typing import Any
 
 import httpx
 from anthropic import AsyncAnthropic
-from langchain_anthropic import ChatAnthropic
-from langchain_core.language_models import BaseChatModel
 
 from .base import BaseLLMClient, LLMClientError, LLMEmptyContentError, LLMTimeoutError
 
@@ -134,25 +132,6 @@ class AnthropicLLMClient(BaseLLMClient):
             raise
         except Exception as e:
             raise LLMClientError(f"Erreur lors de la génération Anthropic: {e!s}")
-
-    def get_langchain_wrapper(self) -> BaseChatModel:
-        """
-        Retourne un wrapper LangChain pour browser-use.
-
-        Anthropic est supporté par LangChain via ChatAnthropic.
-
-        Returns:
-            ChatAnthropic compatible avec browser-use
-        """
-        kwargs = {
-            "api_key": self.api_key,
-            "model": self.model
-        }
-
-        if self.base_url:
-            kwargs["base_url"] = self.base_url
-
-        return ChatAnthropic(**kwargs)
 
     async def _aclose(self) -> None:
         """Ferme le client Anthropic."""

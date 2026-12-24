@@ -105,7 +105,6 @@ class PipelineConfig:
     # Vrai par defaut depuis le 12/11/2026 : constate deux fois en production,
     # le flux RSS d'un site etait rendu comme contenu d'un article (C56).
     rss_tier_root_only: bool = True  # palier RSS reserve a la racine du site ou aux flux
-    single_llm_pass_enabled: bool = True  # transmis a ExtractionOptions : reecriture LLM unique du contenu direct
 
     # --- Lot V3-8 : recherche rapide ---
     quick_uses_chunk_selection: bool = False  # /research/quick: passages choisis par pertinence au lieu de 2000 car. de tete (C63)
@@ -134,11 +133,6 @@ class PipelineConfig:
     max_sources_per_section: int | None = None
 
     # --- Extraction : agent navigateur ---
-    # Palier agent (browser-use) quand l'extraction directe echoue ou rend
-    # trop peu. Observe en production sur un modele a ~10 jetons/s : un agent
-    # pilote le LLM pas a pas, une seule page pouvait couter plusieurs minutes,
-    # et la collecte d'un rapport depassait le delai global.
-    extraction_use_agent: bool = True  # faux : extraction directe seulement (pas d'agent navigateur)
 
     # --- Collecte : repli quand une recherche ne rend rien ---
     # Mesure sur le run de reference citecheck du 12/11/2026 : 21 recherches

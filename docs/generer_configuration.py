@@ -44,8 +44,6 @@ PARAMETRES_DE_REQUETE = frozenset({"max_sources_per_section"})
 HORS_CAMPAGNE = "hors campagne"
 CAMPAGNES: dict[str, tuple[str, str]] = {
     "rss_tier_root_only": ("M2", "true"),
-    "single_llm_pass_enabled": ("M2", "false"),
-    "extraction_use_agent": ("M5", "false"),
     "search_zero_result_fallback": ("M5", "false"),
     "search_relevance_gate": ("citecheck (benchmarks/CITATIONS.md)", "false"),
     "quick_verify_answer": ("citecheck (benchmarks/CITATIONS.md)", "true"),

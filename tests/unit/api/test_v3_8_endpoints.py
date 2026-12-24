@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from app.api.v1.endpoints import extract, research_quick, search, vision
 from app.core.llm.base import LLMEmptyContentError
+from app.utils.passages import QUICK_SOURCE_CHARS
 from app.utils.url_safety import assert_safe_url_async
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -177,7 +178,7 @@ def test_quick_valeur_au_dela_de_2000_caracteres_gardee() -> None:
     )
     text = research_quick.source_text(question, page)
     assert "1,1°C" in text
-    assert len(text) <= research_quick.QUICK_SOURCE_CHARS + 50
+    assert len(text) <= QUICK_SOURCE_CHARS + 50
     assert text.startswith("Synthese vulgarisee")
 
 
@@ -317,6 +318,7 @@ def test_vision_sante_suit_la_configuration(
 # --- Extraction (C69, C50, C70) ---------------------------------------------
 
 
+PROMPT = "Donne le prix"
 LLM_CONFIG = {
     "provider": "openai",
     "api_key": "cle",
@@ -355,7 +357,7 @@ def test_extract_base_url_privee_refusee(
 ) -> None:
     monkeypatch.setattr(extract, "assert_safe_url_async", assert_safe_url_async)
     config = {**LLM_CONFIG, "base_url": "http://127.0.0.1:9/v1"}
-    r = client.post("/api/v1/extract", json={**EXTRACT_BODY, "llm_config": config})
+    r = client.post("/api/v1/extract", json={**EXTRACT_BODY, "prompt": PROMPT, "llm_config": config})
     assert r.status_code == 400
     assert extract_env["created"] == []
     assert extract_env["pages"].calls == []
@@ -364,52 +366,86 @@ def test_extract_base_url_privee_refusee(
 def test_extract_client_de_l_appelant_est_ferme(
     client: TestClient, extract_env: dict[str, Any]
 ) -> None:
-    r = client.post("/api/v1/extract", json={**EXTRACT_BODY, "llm_config": LLM_CONFIG})
+    r = client.post("/api/v1/extract", json={**EXTRACT_BODY, "prompt": PROMPT, "llm_config": LLM_CONFIG})
     assert r.status_code == 200
     (created,) = extract_env["created"]
     assert created.closed is True
-    assert extract_env["pages"].calls[0].llm_client is created
+    assert len(created.calls) == 1, "la consigne passe par le LLM de l'appelant"
 
 
 def test_extract_client_de_l_appelant_ferme_meme_en_cas_d_erreur(
     client: TestClient, extract_env: dict[str, Any]
 ) -> None:
     extract_env["pages"].pages[URL_A] = RuntimeError(SECRET)
-    r = client.post("/api/v1/extract", json={**EXTRACT_BODY, "llm_config": LLM_CONFIG})
+    r = client.post("/api/v1/extract", json={**EXTRACT_BODY, "prompt": PROMPT, "llm_config": LLM_CONFIG})
     assert r.status_code == 500
     assert SECRET not in r.text
     assert extract_env["created"][0].closed is True
 
 
-def test_extract_config_du_service_utilise_le_client_partage(
+def test_extract_consigne_appliquee_au_texte_extrait(
     client: TestClient, extract_env: dict[str, Any]
 ) -> None:
-    assert client.post("/api/v1/extract", json=EXTRACT_BODY).status_code == 200
-    assert extract_env["created"] == []
-    assert extract_env["pages"].calls[0].llm_client is extract_env["shared"]
+    extract_env["shared"].on_text(PROMPT, "12 euros")
+    body = client.post("/api/v1/extract", json={**EXTRACT_BODY, "prompt": PROMPT}).json()
+    assert body["content"] == "12 euros"
+    assert body["metadata"]["prompt_applied"] is True
+    assert "contenu" in str(extract_env["shared"].calls[0].messages)
     assert extract_env["shared"].closed is False
 
 
-def test_extract_sans_cle_degrade_vers_l_extraction_directe(
+def test_extract_sans_consigne_aucun_appel_llm(
     client: TestClient, extract_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(extract, "get_llm_client", _get_llm_reel)
     _sans_cle(monkeypatch)
-    r = client.post("/api/v1/extract", json=EXTRACT_BODY)
-    assert r.status_code == 200
-    assert r.json()["metadata"]["llm_disponible"] is False
-    assert extract_env["pages"].calls[0].llm_client is None
+    body = client.post("/api/v1/extract", json=EXTRACT_BODY).json()
+    assert body["content"] == "contenu"
+    assert "prompt_applied" not in body["metadata"]
 
 
-def test_extract_sans_agent_ne_demande_pas_de_client(
+def test_extract_consigne_sans_cle_rend_le_texte_brut_et_le_dit(
     client: TestClient, extract_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(extract, "get_llm_client", _get_llm_reel)
     _sans_cle(monkeypatch)
-    body = {**EXTRACT_BODY, "options": {"use_agent": False}}
-    r = client.post("/api/v1/extract", json=body)
-    assert r.status_code == 200
-    assert "llm_disponible" not in r.json()["metadata"]
+    body = client.post("/api/v1/extract", json={**EXTRACT_BODY, "prompt": PROMPT}).json()
+    assert body["success"] is True and body["content"] == "contenu"
+    assert body["metadata"]["prompt_applied"] is False
+    assert body["metadata"]["prompt_error"] == "llm_non_configure"
+
+
+def test_extract_consigne_en_echec_rend_le_texte_brut_sans_detail(
+    client: TestClient, extract_env: dict[str, Any]
+) -> None:
+    extract_env["shared"].on_text(PROMPT, RuntimeError(SECRET))
+    r = client.post("/api/v1/extract", json={**EXTRACT_BODY, "prompt": PROMPT})
+    assert r.json()["content"] == "contenu"
+    assert r.json()["metadata"]["prompt_applied"] is False
+    assert SECRET not in r.text
+
+
+@pytest.mark.parametrize(
+    "champ",
+    [{"extraction_type": "article"}, {"options": {"use_agent": False}}, {"llm_config": LLM_CONFIG}],
+)
+def test_extract_champ_sans_effet_refuse(
+    client: TestClient, extract_env: dict[str, Any], champ: dict[str, Any]
+) -> None:
+    # llm_config n'agit que sur la consigne : sans prompt, il n'aurait aucun effet.
+    assert client.post("/api/v1/extract", json={**EXTRACT_BODY, **champ}).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("chemin", "corps"),
+    [
+        ("search", {"query": "requete"}),
+        ("research/quick", QUICK_BODY),
+        ("vision", {"image_url": URL_A, "prompt": "Decris l'image"}),
+    ],
+)
+def test_champ_inconnu_refuse(client: TestClient, chemin: str, corps: dict[str, Any]) -> None:
+    assert client.post(f"/api/v1/{chemin}", json={**corps, "inconnu": 1}).status_code == 422
 
 
 def test_extract_entrees_bornees(client: TestClient, extract_env: dict[str, Any]) -> None:

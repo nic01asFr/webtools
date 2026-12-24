@@ -8,7 +8,6 @@ from abc import ABC, abstractmethod
 from contextvars import ContextVar
 from dataclasses import dataclass
 
-from langchain_core.language_models import BaseChatModel
 
 logger = logging.getLogger(__name__)
 
@@ -146,19 +145,6 @@ class BaseLLMClient(ABC):
         _last_finish_reason.set(None)
         text = await self.generate(messages, **kwargs)
         return GenerationResult(text=text, finish_reason=_last_finish_reason.get())
-
-    @abstractmethod
-    def get_langchain_wrapper(self) -> BaseChatModel:
-        """
-        Retourne un wrapper compatible LangChain pour browser-use.
-
-        Browser-use nécessite un modèle compatible LangChain (BaseChatModel).
-        Cette méthode retourne un wrapper qui adapte le client LLM actuel
-        pour être utilisé avec browser-use.
-
-        Returns:
-            Instance de BaseChatModel compatible avec browser-use
-        """
 
     @abstractmethod
     async def _aclose(self) -> None:

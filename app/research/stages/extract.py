@@ -44,10 +44,7 @@ async def section_extraction_phase(
         # refuses depuis que le modele interdit les champs inconnus (C60).
         cfg = context.config
         options = ExtractionOptions(
-            use_agent=cfg.extraction_use_agent,
-            headless=True,
             rss_tier_root_only=cfg.rss_tier_root_only,
-            single_llm_pass_enabled=cfg.single_llm_pass_enabled,
         )
 
         # Extraire chaque URL séquentiellement, en reutilisant le cache
@@ -74,9 +71,7 @@ async def section_extraction_phase(
                     result = context.extraction_cache[url]
                     logger.info(f"       ♻️  Reutilisation cache extraction pour {url}")
                 else:
-                    result = await extractor_manager.extract(
-                        url=url, llm_client=svc.llm_client, options=options
-                    )
+                    result = await extractor_manager.extract(url=url, options=options)
                     # Seuls les succes sont gardes : un echec transitoire ne
                     # doit pas etre fige pour le reste de la requete.
                     if result.success:

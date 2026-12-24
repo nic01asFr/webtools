@@ -25,9 +25,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libcairo2 \
     libasound2 \
     libatspi2.0-0 \
-    # X virtual framebuffer pour mode headless
-    xvfb \
-    xauth \
     # Outils de debug (optionnel)
     curl \
     && rm -rf /var/lib/apt/lists/*
@@ -40,9 +37,8 @@ RUN useradd -m -u 1000 webextract && \
 # Définir le répertoire de travail
 WORKDIR /app
 
-# Deux environnements Python dans une seule image : les dependances de l'API
-# (browser-use impose pydantic<2.11) et celles du serveur MCP (fastmcp exige
-# pydantic>=2.12) ne se resolvent pas ensemble (C81). Une image unique garde
+# Deux environnements Python dans une seule image : le serveur MCP n'importe
+# rien de l'API et garde ses propres dependances. Une image unique garde
 # un seul build et un seul tag ; le service choisit son interpreteur :
 #   API : /opt/venv-api/bin/python    (requirements.lock)
 #   MCP : /opt/venv-mcp/bin/python    (requirements-mcp.lock)
@@ -50,8 +46,7 @@ WORKDIR /app
 # start_all.sh. Pour regenerer les verrous : voir GETTING_STARTED.md.
 COPY requirements.lock requirements-mcp.lock ./
 RUN python -m venv /opt/venv-api && \
-    /opt/venv-api/bin/pip install --no-cache-dir -r requirements.lock \
-        --extra-index-url https://download.pytorch.org/whl/cpu && \
+    /opt/venv-api/bin/pip install --no-cache-dir -r requirements.lock && \
     python -m venv /opt/venv-mcp && \
     /opt/venv-mcp/bin/pip install --no-cache-dir -r requirements-mcp.lock
 

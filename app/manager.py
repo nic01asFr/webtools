@@ -8,20 +8,15 @@ import json
 import logging
 import time
 from collections import OrderedDict
-from typing import Optional
 from urllib.parse import urlparse, parse_qs
 
 from app.api.models import WebResult, ExtractionOptions
 from app.core.config import settings
-from app.core.llm.base import BaseLLMClient
 from app.extractors.direct_extractor import DirectExtractor
-from app.extractors.agent_extractor import AgentExtractor
 from app.extractors.rss_extractor import RssExtractor, COMMON_FEED_PATHS
 from app.extractors.pdf_extractor import PdfExtractor
 from app.utils import url_safety
 from app.utils.url_safety import UnsafeURLError
-from app.utils.content_detector import ContentDetector
-from app.utils.prompts import PromptTemplates
 from app.utils.block_page import DomainRefusals, domain_refusals, is_refusal_error
 
 logger = logging.getLogger(__name__)
@@ -30,7 +25,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_CACHE_MAX_ENTRIES = 256
 
 # Marge accordee a un palier au-dela du budget restant, pour qu'un palier qui
-# gere lui-meme son delai (agent) puisse rendre son repli avant l'interruption.
+# gere lui-meme son delai puisse rendre son repli avant l'interruption.
 BUDGET_GRACE_SECONDS = 1.0
 
 _FEED_SUFFIXES = (".xml", ".rss", ".atom")
@@ -72,15 +67,13 @@ class ExtractorManager:
         self.pdf_extractor = PdfExtractor()
         self.rss_extractor = RssExtractor()
         self.direct_extractor = DirectExtractor()
-        self.agent_extractor = AgentExtractor()
-        self.content_detector = ContentDetector()
 
         # Cache d'extraction avec TTL, partage par toute la duree de vie de
         # cette instance de manager (donc entre requetes API successives si
         # le manager est reutilise, comme c'est le cas pour /extract et pour
         # IntelligentOrchestrator depuis la correction ci-dessus). Une meme
         # URL redemandee peu apres evite de refaire tout le travail
-        # d'extraction (navigateur, LLM eventuel).
+        # d'extraction (navigateur).
         self._cache: OrderedDict = OrderedDict()
         self._cache_max_entries = cache_max_entries
         self._clock = time.monotonic
@@ -92,19 +85,9 @@ class ExtractorManager:
         self._refusals: DomainRefusals = refusals if refusals is not None else domain_refusals
 
     @staticmethod
-    def _make_cache_key(
-        url: str,
-        extraction_type: str,
-        prompt: str | None,
-        options: ExtractionOptions,
-        has_llm_client: bool,
-    ) -> str:
+    def _make_cache_key(url: str, options: ExtractionOptions) -> str:
         """Cle de cache couvrant tout ce qui change le resultat."""
-        payload = json.dumps(
-            [url, extraction_type, prompt, options.model_dump(), has_llm_client],
-            sort_keys=True,
-            default=str,
-        )
+        payload = json.dumps([url, options.model_dump()], sort_keys=True, default=str)
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def _cache_get(self, key: str) -> WebResult | None:
@@ -142,20 +125,17 @@ class ExtractorManager:
     async def extract(
         self,
         url: str,
-        prompt: Optional[str] = None,
-        extraction_type: str = "general",
-        llm_client: Optional[BaseLLMClient] = None,
-        options: Optional[ExtractionOptions] = None
+        options: ExtractionOptions | None = None,
     ) -> WebResult:
         """
         Point d'entree principal pour l'extraction de contenu web.
 
         options.timeout est un budget global : la somme des paliers (PDF, RSS,
-        direct, LLM, agent) ne depasse pas cette duree (a BUDGET_GRACE_SECONDS
+        direct) ne depasse pas cette duree (a BUDGET_GRACE_SECONDS
         pres). Le resultat porte le palier producteur dans
-        metadata["extraction_tier"] (pdf, rss, direct, llm, agent).
+        metadata["extraction_tier"] (pdf, rss, direct).
         """
-        logger.info(f"Debut extraction de {url} (type: {extraction_type})")
+        logger.info(f"Debut extraction de {url}")
         opts = options.model_copy() if options else ExtractionOptions()
         budget = float(opts.timeout)
         deadline = self._clock() + budget
@@ -168,7 +148,7 @@ class ExtractorManager:
             logger.warning(f"Extraction refusee pour {url}: {e}")
             return WebResult.from_error(url=url, error_message=str(e))
 
-        cache_key = self._make_cache_key(url, extraction_type, prompt, opts, llm_client is not None)
+        cache_key = self._make_cache_key(url, opts)
         cached_result = self._cache_get(cache_key)
         if cached_result is not None:
             return cached_result
@@ -179,18 +159,6 @@ class ExtractorManager:
                 url=url,
                 error_message="Domaine qui refuse l'extraction (refus répétés récents), page non tentée",
             )
-
-        # Detection automatique du type si "general"
-        if extraction_type == "general":
-            detected_type = self.content_detector.detect(url)
-            logger.info(f"Type detecte automatiquement: {detected_type}")
-            extraction_type = detected_type
-
-        final_prompt = PromptTemplates.get_prompt(
-            content_type=extraction_type,
-            url=url,
-            custom_prompt=prompt
-        )
 
         def remaining() -> float:
             return deadline - self._clock()
@@ -239,58 +207,18 @@ class ExtractorManager:
             if remaining() <= 0:
                 return self._budget_error(url, budget)
 
-        use_agent = opts.use_agent
-        if not llm_client and use_agent:
-            try:
-                llm_client = await asyncio.wait_for(
-                    self._create_default_llm_client(), timeout=max(remaining(), 0.001)
-                )
-            except Exception as e:
-                logger.error(f"Impossible de creer le client LLM par defaut: {e}")
-                use_agent = False
-            if remaining() <= 0:
-                return self._budget_error(url, budget)
-
-        # Les paliers suivants recoivent le temps restant, pas le budget initial.
-        extraction_options = {
-            "timeout": remaining(),
-            "headless": opts.headless,
-            "use_fallback": True,
-            "single_llm_pass_enabled": opts.single_llm_pass_enabled,
-        }
-
-        agent_used = bool(use_agent and llm_client)
         try:
-            if agent_used:
-                logger.info("Utilisation de l'agent extractor")
-                result = await asyncio.wait_for(
-                    self.agent_extractor.extract(
-                        url=url,
-                        prompt=final_prompt,
-                        llm_client=llm_client,
-                        options=extraction_options
-                    ),
-                    timeout=remaining() + BUDGET_GRACE_SECONDS,
-                )
-            else:
-                logger.info("Utilisation de l'extractor direct")
-                result = await asyncio.wait_for(
-                    self.direct_extractor.extract(
-                        url=url,
-                        prompt=final_prompt,
-                        llm_client=None,
-                        options=extraction_options
-                    ),
-                    timeout=remaining() + BUDGET_GRACE_SECONDS,
-                )
+            # Le palier direct recoit le temps restant, pas le budget initial.
+            result = await asyncio.wait_for(
+                self.direct_extractor.extract(url=url, options={"timeout": remaining()}),
+                timeout=remaining() + BUDGET_GRACE_SECONDS,
+            )
         except TimeoutError:
             logger.warning(f"Budget d'extraction epuise pour {url}")
             return self._budget_error(url, budget)
 
-        if result.success and not result.content_type:
-            result.content_type = extraction_type
         if result.success:
-            result.metadata.setdefault("extraction_tier", "agent" if agent_used else "direct")
+            result.metadata.setdefault("extraction_tier", "direct")
 
         logger.info(
             f"Extraction terminee: success={result.success}, "
@@ -303,16 +231,3 @@ class ExtractorManager:
             self._refusals.record_refusal(url)
         self._cache_put(cache_key, result)
         return result
-
-    async def _create_default_llm_client(self) -> BaseLLMClient:
-        """
-        Rend le client LLM partage du processus (configuration par defaut).
-        Il est partage : l'appelant ne le ferme pas, un client cree par
-        extraction fuirait son pool HTTP.
-
-        Raises:
-            ValueError: Si aucune cle d'API n'est configuree
-        """
-        from app.core.llm import get_llm_client
-
-        return await get_llm_client()

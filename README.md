@@ -52,15 +52,16 @@ ceux que le code lit.
 | Champ | Type | Effet |
 |---|---|---|
 | `url` | texte, obligatoire | Commence par `http://` ou `https://`. Les adresses non publiques sont refusées (garde SSRF) |
-| `prompt` | texte, optionnel | Consigne d'extraction |
-| `extraction_type` | `general` (défaut), `article`, `product`, `repository`, `documentation` | Type de contenu attendu |
-| `llm_config` | objet, optionnel | `provider`, `api_key`, `model`, `base_url` : LLM propre à la requête. Sinon, le LLM du service |
-| `options` | objet, optionnel | `use_agent`, `timeout` (5 à 300 s, défaut 45), `try_rss_first`, `rss_tier_root_only`, `single_llm_pass_enabled`, `headless`, `enable_ocr`. Un champ inconnu est refusé (422) |
+| `prompt` | texte, optionnel | Consigne appliquée au texte extrait par un appel LLM : `content` est alors la réponse du modèle. Absent : texte de la page, sans LLM |
+| `llm_config` | objet, optionnel | `provider`, `api_key`, `model`, `base_url` : LLM qui applique `prompt` (celui du service par défaut). Refusé (422) sans `prompt` |
+| `options` | objet, optionnel | `timeout` (5 à 300 s, défaut 45), `try_rss_first`, `rss_tier_root_only`. Un champ inconnu est refusé (422) |
 
 Réponse : `success`, `url`, `content_type`, `title`, `content`, `metadata`,
-`error`. L'extraction essaie le flux RSS, le navigateur direct, un appel LLM
-léger, puis un agent navigateur. Sans clé LLM, elle se limite à l'extraction
-directe et `metadata.llm_disponible` vaut `false`.
+`error`. `metadata.extraction_tier` dit comment la page a été lue (`pdf`,
+`rss`, `direct`). Avec `prompt`, `metadata.prompt_applied` dit si la
+consigne a été appliquée ; sinon `content` reste le texte de la page et
+`metadata.prompt_error` vaut `llm_non_configure`, `llm_delai_depasse` ou
+`llm_en_echec`.
 
 ### `/api/v1/vision`
 
@@ -152,8 +153,8 @@ rapport), `webtools_research_deep_start` et `webtools_research_deep_status`
 `MCP_MAX_CONCURRENT_DEEP` recherches simultanées).
 
 Le serveur MCP et l'API tournent dans deux environnements Python distincts :
-leurs dépendances sont incompatibles (`browser-use` exige `pydantic<2.11`,
-`fastmcp` exige `pydantic>=2.12`). Ne jamais les installer ensemble.
+le serveur MCP est un client HTTP de l'API et n'a besoin que de
+`requirements-mcp.lock`.
 
 ### Connecter le serveur MCP (claude.ai, Claude Desktop, Claude Code)
 

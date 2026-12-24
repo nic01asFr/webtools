@@ -11,6 +11,7 @@ from app.core.llm import get_llm_client
 from app.core.llm.base import BaseLLMClient, LLMClientError
 from app.core.llm.factory import LLMFactory
 from app.api.models import LLMConfig
+from app.utils.page_prompt import apply_prompt
 from app.utils.url_safety import UnsafeURLError, assert_safe_url_async
 
 logger = logging.getLogger(__name__)
@@ -64,10 +65,9 @@ async def _create_caller_client(llm_config: LLMConfig) -> BaseLLMClient:
     status_code=status.HTTP_200_OK,
     summary="Extrait le contenu d'une URL",
     description="""
-Extrait le contenu d'une page web avec détection automatique du type de contenu
-et stratégies d'extraction intelligentes (direct Playwright ou agent IA).
-
-Supporte plusieurs providers LLM : OpenAI, Anthropic (Claude), Albert.
+Rend le texte principal d'une page web ou d'un PDF. Avec `prompt`, un appel LLM
+répond à la consigne à partir de ce seul texte ; `metadata.prompt_applied` dit
+si elle a été appliquée (sinon, `content` est le texte de la page).
 """
 )
 async def extract_web_content(request: ExtractRequest) -> ExtractResponse:
@@ -92,35 +92,22 @@ async def extract_web_content(request: ExtractRequest) -> ExtractResponse:
         else:
             llm_client = None
 
-        # Options d'extraction
-        options = request.options or None
-
-        # Le client partage n'est demande que si l'extraction en a besoin
-        # (agent actif) ; sans cle, le gestionnaire degrade vers l'extraction
-        # directe et la reponse le signale.
-        llm_unavailable = False
-        needs_llm = options.use_agent if options is not None else True
-        if llm_client is None and needs_llm:
-            try:
-                llm_client = await get_llm_client()
-            except ValueError as e:
-                logger.warning("Client LLM indisponible, extraction directe: %s", e)
-                llm_unavailable = True
-
-        # Effectuer l'extraction
         logger.info(f"Extraction demandée pour {request.url}")
-        result = await manager.extract(
-            url=request.url,
-            prompt=request.prompt,
-            extraction_type=request.extraction_type,
-            llm_client=llm_client,
-            options=options
-        )
+        result = await manager.extract(url=request.url, options=request.options)
+
+        prompt = (request.prompt or "").strip()
+        if prompt and result.success and result.content:
+            if llm_client is None:
+                try:
+                    llm_client = await get_llm_client()
+                except ValueError as e:
+                    logger.warning("Consigne non appliquee, client LLM indisponible: %s", e)
+                    result.metadata.update(prompt_applied=False, prompt_error="llm_non_configure")
+            if llm_client is not None:
+                await apply_prompt(result, prompt, llm_client)
 
         # Convertir en réponse API
         response = ExtractResponse.from_web_result(result)
-        if llm_unavailable:
-            response.metadata["llm_disponible"] = False
 
         if not response.success:
             logger.warning(f"Extraction échouée pour {request.url}: {response.error}")

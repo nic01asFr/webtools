@@ -72,12 +72,12 @@ async def test_fidelite_des_modeles_et_cle_extraction(tmp_path: Path) -> None:
     fake_extractor = FakeExtractorManager().add_page("https://a.org/x", "texte", title="Titre")
     rec_s, rec_e = build_replay_clients("record", tmp_path, fake_search, fake_extractor)
     res = await rec_s.search("q", max_results=3, language="en")
-    page = await rec_e.extract("https://a.org/x", prompt="p1", extraction_type="general")
+    page = await rec_e.extract("https://a.org/x")
 
     rep_s, rep_e = build_replay_clients("replay", tmp_path, None, None)
     assert await rep_s.search("q", max_results=3, language="en") == res
     # Options differentes, URL equivalente apres normalisation : meme page.
-    assert await rep_e.extract("HTTPS://A.org/x/#frag", prompt="autre") == page
+    assert await rep_e.extract("HTTPS://A.org/x/#frag", options="autre") == page
     # Parametre de recherche different : cle differente.
     with pytest.raises(ReplayMissError):
         await rep_s.search("q", max_results=4, language="en")

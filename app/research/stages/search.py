@@ -101,13 +101,9 @@ async def targeted_search_with_cause(
             try:
                 extract_result = await svc.extractor_manager.extract(
                     url=url,
-                    llm_client=svc.llm_client,
                     options=ExtractionOptions(
                         timeout=cfg.targeted_extract_timeout,
-                        use_agent=False,
-                        headless=True,
                         rss_tier_root_only=cfg.rss_tier_root_only,
-                        single_llm_pass_enabled=cfg.single_llm_pass_enabled,
                     ),
                 )
 

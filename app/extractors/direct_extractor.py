@@ -1,5 +1,5 @@
 """
-Extractor direct utilisant Playwright sans agent IA.
+Extractor direct utilisant Playwright sans LLM.
 Rapide mais limité pour le contenu dynamique.
 """
 
@@ -11,7 +11,6 @@ from playwright.async_api import async_playwright, TimeoutError as PlaywrightTim
 
 from .base import BaseExtractor
 from app.api.models import WebResult
-from app.core.llm.base import BaseLLMClient
 from app.core.browser.playwright_manager import ensure_playwright_installed, install_ssrf_route
 from app.utils.url_safety import Resolver
 
@@ -80,15 +79,13 @@ async def _playwright_page(headless: bool = True) -> AsyncIterator[Any]:
 
 class DirectExtractor(BaseExtractor):
     """
-    Extractor utilisant Playwright directement sans agent IA.
+    Extractor utilisant Playwright directement sans LLM.
     Bon pour les sites statiques ou peu dynamiques.
     """
 
     async def extract(
         self,
         url: str,
-        prompt: str,
-        llm_client: BaseLLMClient | None = None,
         options: Dict[str, Any] | None = None,
         *,
         page_factory: PageFactory | None = None,
@@ -99,8 +96,6 @@ class DirectExtractor(BaseExtractor):
 
         Args:
             url: URL à extraire
-            prompt: Prompt (ignoré pour l'extraction directe)
-            llm_client: Client LLM (non utilisé pour l'extraction directe)
             options: Options d'extraction
             page_factory: fabrique de page injectable (tests) ; par defaut,
                 Chromium via Playwright

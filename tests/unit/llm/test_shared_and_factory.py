@@ -77,9 +77,6 @@ class FauxClient(BaseLLMClient):
     async def generate(self, messages: list[dict], **kwargs) -> str:
         return "faux"
 
-    def get_langchain_wrapper(self):
-        raise NotImplementedError
-
     async def _aclose(self) -> None:
         pass
 

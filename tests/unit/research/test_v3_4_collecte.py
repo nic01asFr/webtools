@@ -329,10 +329,9 @@ async def _no_structured(**kwargs: Any) -> Any:
 
 
 @pytest.mark.parametrize("root_only", [False, True])
-@pytest.mark.parametrize("single_pass", [False, True])
-async def test_options_d_extraction_transmises(root_only: bool, single_pass: bool) -> None:
+async def test_options_d_extraction_transmises(root_only: bool) -> None:
     url = "https://ex.org/a"
-    config = PipelineConfig(rss_tier_root_only=root_only, single_llm_pass_enabled=single_pass)
+    config = PipelineConfig(rss_tier_root_only=root_only)
     search = FakeSearch(default=[make_result(url, "t", "s")])
     orch, _search, pages = make_orch(config, search, FakeExtractorManager({url: PAGE}))
     orch.data_extractor.extract_structured_data = _no_structured  # type: ignore[method-assign]
@@ -344,7 +343,6 @@ async def test_options_d_extraction_transmises(root_only: bool, single_pass: boo
     assert len(pages.calls) == 2
     for call in pages.calls:
         assert call.options.rss_tier_root_only is root_only
-        assert call.options.single_llm_pass_enabled is single_pass
 
 
 

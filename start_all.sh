@@ -5,8 +5,8 @@
 # Chaque service tourne dans une boucle qui le relance automatiquement s'il
 # crashe ou si le pod redemarre. Memes services que docker-compose.yml.
 #
-# L'API et le serveur MCP ont des dependances incompatibles : ils tournent
-# sous deux interpreteurs distincts, designes par WEBTOOLS_API_PYTHON et
+# L'API et le serveur MCP ont chacun leurs dependances : ils tournent sous
+# deux interpreteurs distincts, designes par WEBTOOLS_API_PYTHON et
 # WEBTOOLS_MCP_PYTHON (voir GETTING_STARTED.md).
 
 set -u
@@ -16,7 +16,6 @@ cd "$(dirname "$0")"
 # est versionne dans un depot public). Les definir avant de lancer ce script,
 # ou le sourcer depuis un .env non versionne.
 export DEFAULT_LLM_API_KEY="${DEFAULT_LLM_API_KEY:?DEFAULT_LLM_API_KEY doit etre defini avant de lancer ce script}"
-export OPENAI_API_KEY="${OPENAI_API_KEY:-$DEFAULT_LLM_API_KEY}"
 
 # Cle d'API protegeant l'API REST publique (en-tete X-API-Key). Sans elle,
 # l'API est ouverte a quiconque connait l'URL : consommation du quota LLM et
@@ -45,12 +44,7 @@ export WEBTOOLS_STATE_DIR="${WEBTOOLS_STATE_DIR:-/tmp/webtools_state}"
 
 # Les defauts du LLM (fournisseur, modele, URL) vivent dans app/core/config.py
 # et ne sont pas repetes ici : seules les surcharges de l'environnement
-# s'appliquent. Le SDK OpenAI lit OPENAI_BASE_URL ; sans surcharge, on la
-# deduit de la configuration plutot que de la dupliquer.
-if [ -z "${OPENAI_BASE_URL:-}" ]; then
-  OPENAI_BASE_URL="$("$WEBTOOLS_API_PYTHON" -c 'from app.core.config import settings; print(settings.default_llm_base_url or "")' 2>/dev/null)"
-  export OPENAI_BASE_URL
-fi
+# s'appliquent.
 
 # Un seul emplacement des navigateurs pour tous les process.
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
@@ -81,7 +75,7 @@ supervise searxng "$SEARXNG_PYTHON" -m searx.webapp &
 
 sleep 8
 
-supervise webtools xvfb-run -a "$WEBTOOLS_API_PYTHON" -m uvicorn app.main:app --host 0.0.0.0 --port 8000 &
+supervise webtools "$WEBTOOLS_API_PYTHON" -m uvicorn app.main:app --host 0.0.0.0 --port 8000 &
 
 sleep 5
 

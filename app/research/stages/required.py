@@ -53,10 +53,7 @@ async def extract_required_sources(
 
     cfg = ctx.config
     options = ExtractionOptions(
-        use_agent=cfg.extraction_use_agent,
-        headless=True,
         rss_tier_root_only=cfg.rss_tier_root_only,
-        single_llm_pass_enabled=cfg.single_llm_pass_enabled,
     )
     plan_sources: list[dict[str, Any]] = []
 
@@ -77,9 +74,7 @@ async def extract_required_sources(
             if url in ctx.extraction_cache:
                 result = ctx.extraction_cache[url]
             else:
-                result = await svc.extractor_manager.extract(
-                    url=url, llm_client=svc.llm_client, options=options
-                )
+                result = await svc.extractor_manager.extract(url=url, options=options)
                 # Seuls les succes sont gardes : une section qui retrouve
                 # cette URL retente une extraction en echec transitoire.
                 if result.success:

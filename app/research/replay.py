@@ -191,21 +191,12 @@ class ReplayExtractor:
     async def extract(
         self,
         url: str,
-        prompt: str | None = None,
-        extraction_type: str = "general",
-        llm_client: Any = None,
         options: Any = None,
     ) -> WebResult:
         key = {"url": normalize_url(url)}
         path = self.directory / "pages" / f"{_fingerprint(key)}.json"
         if _delegates(self.mode, path):
-            result = await self.inner.extract(
-                url,
-                prompt=prompt,
-                extraction_type=extraction_type,
-                llm_client=llm_client,
-                options=options,
-            )
+            result = await self.inner.extract(url, options=options)
             _write(path, {"key": key, "result": result.model_dump()})
             self.recorded += 1
             return result

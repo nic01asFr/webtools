@@ -80,14 +80,6 @@ async def test_sans_cle_leve_valueerror(monkeypatch: pytest.MonkeyPatch) -> None
         await get_llm_client()
 
 
-async def test_le_gestionnaire_utilise_le_client_partage() -> None:
-    from app.manager import ExtractorManager
-
-    client = await get_llm_client()
-    assert await ExtractorManager()._create_default_llm_client() is client
-    await close_llm_client()
-
-
 # --- Echeance totale des clients Albert et Anthropic -----------------------
 
 

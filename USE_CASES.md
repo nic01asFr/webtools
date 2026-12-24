@@ -15,7 +15,7 @@ export H='X-API-Key: '"$WEBTOOLS_API_KEY"
 
 | Besoin | Endpoint | Appel LLM | Durée |
 |---|---|---|---|
-| Lire une page connue | `/extract` | selon les paliers | de quelques secondes à plus d'une minute avec l'agent |
+| Lire une page connue | `/extract` | seulement avec `prompt` | secondes ; plus un appel LLM avec `prompt` |
 | Décrire ou lire une image | `/vision` | oui | secondes |
 | Trouver des pages | `/search` | non | la plus courte |
 | Question factuelle courte | `/research/quick` | oui, un seul | de quelques secondes à une minute |
@@ -28,23 +28,19 @@ nombreux appels LLM et plusieurs minutes.
 
 ### Extraction
 
-Contenu d'une page, extraction par défaut (RSS, navigateur, LLM léger, agent) :
+Texte d'une page ou d'un PDF, sans appel LLM :
 
 ```bash
 curl -X POST "$API/extract" -H "$H" -H "Content-Type: application/json" \
-  -d '{"url": "https://example.com/article", "extraction_type": "article"}'
+  -d '{"url": "https://example.com/article", "options": {"timeout": 30}}'
 ```
 
-Avec une consigne : `"prompt": "Liste les décisions et leurs dates"`. La
-consigne complète le gabarit d'extraction, elle ne le remplace pas.
+Avec une consigne : `"prompt": "Liste les décisions et leurs dates"`. Un
+appel LLM l'applique au texte de la page, et `content` porte sa réponse.
+`metadata.prompt_applied` vaut `false` si le modèle n'a pas répondu :
+`content` est alors le texte de la page.
 
-Sans agent navigateur (page statique, plus rapide, sans appel LLM) :
-
-```json
-{"url": "https://example.com", "options": {"use_agent": false, "timeout": 30}}
-```
-
-Avec un LLM propre à la requête : `llm_config` (`provider`, `api_key`,
+Avec un LLM propre à la requête (seulement avec `prompt`) : `llm_config` (`provider`, `api_key`,
 `model`, `base_url`). Son `base_url` est refusé s'il vise une adresse non
 publique.
 

@@ -41,12 +41,11 @@ périmé ou si un champ manque.
 
 <!-- DEBUT-GENERE : ne pas modifier a la main, voir docs/generer_configuration.py -->
 
-### Drapeaux à mesurer (type B) : 28 champs
+### Drapeaux à mesurer (type B) : 26 champs
 
 | Nom | Type | Défaut | Variable d'environnement | Effet | Campagne | Valeur essayée |
 |---|---|---|---|---|---|---|
 | `rss_tier_root_only` | bool | `true` | `WEBTOOLS_PIPELINE_RSS_TIER_ROOT_ONLY` | palier RSS reserve a la racine du site ou aux flux | M2 | `true` |
-| `single_llm_pass_enabled` | bool | `true` | `WEBTOOLS_PIPELINE_SINGLE_LLM_PASS_ENABLED` | transmis a ExtractionOptions : reecriture LLM unique du contenu direct | M2 | `false` |
 | `clean_title` | bool | `false` | `WEBTOOLS_PIPELINE_CLEAN_TITLE` | titre court derive de la consigne au lieu de "Analyse: ..." (C41) | M3 | `true` |
 | `summary_mode` | str | `"extract"` | `WEBTOOLS_PIPELINE_SUMMARY_MODE` | "extract" (2 premieres phrases) ou "none" (resume vide) (C07) | M3 | `none` |
 | `enrichment_enabled` | bool | `false` | `WEBTOOLS_PIPELINE_ENRICHMENT_ENABLED` | vrai : enrichissement iteratif des sections faibles (C42) | M3 | `true` |
@@ -62,7 +61,6 @@ périmé ou si un champ manque.
 | `extraction_cap_follows_depth` | bool | `false` | `WEBTOOLS_PIPELINE_EXTRACTION_CAP_FOLLOWS_DEPTH` | extrait autant d'URL que la profondeur (3/5/8) au lieu de 5 (C35) | M5 | `true` |
 | `exploration_uses_plan_query` | bool | `false` | `WEBTOOLS_PIPELINE_EXPLORATION_USES_PLAN_QUERY` | exploration : requete reduite et moteurs de la cascade (C31) | M5 | `true` |
 | `chunking_v2` | bool | `false` | `WEBTOOLS_PIPELINE_CHUNKING_V2` | transmis a document_to_chunk_items (C73) | M5 | `true` |
-| `extraction_use_agent` | bool | `true` | `WEBTOOLS_PIPELINE_EXTRACTION_USE_AGENT` | faux : extraction directe seulement (pas d'agent navigateur) | M5 | `false` |
 | `search_zero_result_fallback` | bool | `true` | `WEBTOOLS_PIPELINE_SEARCH_ZERO_RESULT_FALLBACK` | vrai : requete vide -> cascade complete, puis requete raccourcie | M5 | `false` |
 | `selection_fallback_enabled` | bool | `true` | `WEBTOOLS_PIPELINE_SELECTION_FALLBACK_ENABLED` | vrai : sans passage au-dessus du seuil, retenir quand meme les meilleurs | citecheck (benchmarks/CITATIONS.md) | `false` |
 | `deep_verify_sections` | bool | `true` | `WEBTOOLS_PIPELINE_DEEP_VERIFY_SECTIONS` | recherche approfondie : chaque section verifiee contre ses passages, reecriture unique si fautive (C89) | citecheck (benchmarks/CITATIONS.md) | `false` |
@@ -245,7 +243,7 @@ périmé ou si un champ manque.
 | `enrichment_regenerate_temperature` | float | `0.1` | `WEBTOOLS_PIPELINE_ENRICHMENT_REGENERATE_TEMPERATURE` | temperature de la regeneration de section (v1 et v2) |
 | `deadline_cancel_grace_seconds` | float | `15.0` | `WEBTOOLS_PIPELINE_DEADLINE_CANCEL_GRACE_SECONDS` | attente maximale du nettoyage du pipeline annule avant le rapport partiel |
 
-Total : 147 champs, soit tous ceux de `PipelineConfig`.
+Total : 145 champs, soit tous ceux de `PipelineConfig`.
 
 <!-- FIN-GENERE -->
 
@@ -290,7 +288,6 @@ seule fois dans `app/core/config.py` (classe `Settings`). `.env.example`,
 | `DEFAULT_LLM_BASE_URL` | `https://llm.lab.sspcloud.fr/api` | URL du LLM compatible OpenAI (SSPCloud) |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `ALBERT_API_KEY` | vide | Clé propre au fournisseur, prioritaire sur `DEFAULT_LLM_API_KEY` |
 | `ALBERT_API_URL` | `https://albert.api.etalab.gouv.fr` | URL du fournisseur `albert` (remplace `DEFAULT_LLM_BASE_URL` pour lui) |
-| `OPENAI_BASE_URL` | déduite de `DEFAULT_LLM_BASE_URL` | Lue par browser-use ; `start_all.sh` et `docker-compose.yml` la renseignent |
 | `DEFAULT_LLM_TOTAL_TIMEOUT` | absent | Durée totale maximale, en secondes, d'un appel LLM avec ses reprises |
 | `DEFAULT_LLM_STREAM` | `1` | Génération en flux pour le client de service. Sans flux, une sortie longue sur un modèle lent dépasse le délai par tentative (90 s) et n'aboutit jamais ; `0` la désactive |
 
@@ -319,10 +316,6 @@ pipeline tourne en mode dégradé.
 | `PLAYWRIGHT_BROWSERS_PATH` | emplacement par défaut de Playwright | Dossier des navigateurs ; `docker-compose.yml` le fixe à `/ms-playwright` |
 | `WEBTOOLS_REPLAY_MODE` | absent | `record` ou `replay` : enregistre ou rejoue la collecte (`benchmarks/replay.md`) |
 | `WEBTOOLS_REPLAY_DIR` | absent | Répertoire de l'enregistrement, obligatoire avec le mode |
-
-Variables déclarées dans `Settings` mais que le code ne lit pas :
-`PLAYWRIGHT_HEADLESS`, `PLAYWRIGHT_TIMEOUT`, `DEFAULT_EXTRACTION_TIMEOUT`,
-`MAX_RETRIES`, `ALBERT_MODEL`. Les définir ne change rien.
 
 ### Serveur MCP
 
