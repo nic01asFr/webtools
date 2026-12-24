@@ -209,3 +209,17 @@ def test_la_taille_du_pool_lit_sa_configuration() -> None:
     assert search_pool_size(orch.services(), 5) == 35
     ctx = ExecutionContext("q", config=PipelineConfig(search_pool_multiplier=2))
     assert search_pool_size(orch.services(), 5, ctx) == 10
+
+
+def test_variables_inconnues_signalees() -> None:
+    """Un drapeau retire ou mal orthographie ne doit pas etre ignore en silence."""
+    environ = {
+        "WEBTOOLS_PIPELINE_SYNTHESIS_V3": "false",
+        "WEBTOOLS_PIPELINE_SYNTESIS_V3": "false",
+        "WEBTOOLS_PIPELINE_EXTRACTION_USE_AGENT": "0",
+        "AUTRE": "1",
+    }
+    assert PipelineConfig.unknown_variables(environ) == [
+        "WEBTOOLS_PIPELINE_EXTRACTION_USE_AGENT",
+        "WEBTOOLS_PIPELINE_SYNTESIS_V3",
+    ]

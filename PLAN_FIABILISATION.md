@@ -1163,7 +1163,8 @@ Au 12 novembre 2026, version 3.0.0.
   - C99, corrigé (recherche rapide, commit `05c4ab8`) : chaque source donne
     son début puis ses passages les plus proches de la question (4 000
     caractères au plus) ; filtre de pertinence appliqué avant extraction
-    (raison `hors_sujet`). Mesure en direct en cours (`enchainer-quick.sh`).
+    (raison `hors_sujet`). Mesure en direct : 16 réponses
+    exactes sur 16.
   - Non traité, et pourquoi :
     - registre de notes extraites par un LLM avant la rédaction : un appel
       par page, sur un pipeline qui prend déjà jusqu'à 1 000 s. Les passages

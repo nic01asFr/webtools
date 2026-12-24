@@ -314,6 +314,12 @@ class PipelineConfig:
             values[field.name] = _convert(field.name, raw, hints[field.name])
         return cls(**values)
 
+    @classmethod
+    def unknown_variables(cls, environ: Mapping[str, str]) -> list[str]:
+        """Variables WEBTOOLS_PIPELINE_* sans champ : drapeau retire ou faute de frappe."""
+        known = {ENV_PREFIX + field.name.upper() for field in dataclasses.fields(cls)}
+        return sorted(n for n in environ if n.startswith(ENV_PREFIX) and n not in known)
+
     def to_dict(self) -> dict[str, Any]:
         """Configuration effective, jointe aux reponses et au manifeste de run."""
         return dataclasses.asdict(self)

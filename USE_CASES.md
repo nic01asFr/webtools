@@ -203,7 +203,7 @@ un appel bloquant de plusieurs minutes peut dépasser le délai du client MCP.
 ## 4. Pour les développeurs d'agents
 
 - **Timeouts** : `/extract` accepte `options.timeout` (5 à 300 s) ;
-  `/research/deep` accepte `timeout` (60 à 1200 s, défaut 600). Passé le
+  `/research/deep` accepte `timeout` (60 à 1200 s, défaut 1200). Passé le
   délai, le rapport est partiel (`timed_out`), pas perdu. Régler le délai du
   client HTTP au-dessus de `timeout`.
 - **Dégradation** : traiter `degraded` comme un résultat à nuancer, pas comme

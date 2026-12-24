@@ -4,6 +4,7 @@ Application principale FastAPI pour Webtools Service.
 
 import asyncio
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
 
@@ -19,6 +20,7 @@ from app.api.models import HealthResponse
 from app.api.auth import require_api_key, verify_auth_configuration
 from app.api.body_limit import BodySizeLimitMiddleware
 from app.core import build_info
+from app.research.pipeline_config import PipelineConfig
 from app.core.browser.playwright_manager import (
     ensure_playwright_installed,
     is_playwright_available,
@@ -46,6 +48,11 @@ async def lifespan(app: FastAPI):
         logger.info("Playwright initialisé avec succès")
     else:
         logger.warning("Playwright non disponible - extraction limitée")
+
+    # Un drapeau retire ou mal orthographie etait ignore sans rien dire.
+    unknown = PipelineConfig.unknown_variables(os.environ)
+    if unknown:
+        logger.warning("Variables de pipeline inconnues, sans effet : %s", ", ".join(unknown))
 
     # Catalogue de moteurs : decouvert depuis /config de SearXNG plutot que
     # code en dur, pour rester juste si la configuration change. Best-effort -

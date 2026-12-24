@@ -274,13 +274,13 @@ seule fois dans `app/core/config.py` (classe `Settings`). `.env.example`,
 |---|---|---|
 | `WEBTOOLS_ALLOW_ANONYMOUS` | absent | `1` : démarre sans clé d'API et laisse l'API ouverte (un avertissement est journalisé) |
 | `API_TITLE` | `WebTools API` | Titre de l'application |
-| `API_VERSION` | `3.0.0` | Version annoncée par `/health` et la racine |
+| `API_VERSION` | `4.0.0` | Version annoncée par `/health` et la racine |
 | `API_HOST`, `API_PORT` | `0.0.0.0`, `8000` | Adresse d'écoute en lancement direct (`python -m app.main`) |
 | `LOG_LEVEL` | `INFO` | Niveau de journalisation |
-| `MAX_CONCURRENT_EXTRACTIONS` | `3` | Sections traitées en parallèle pendant la collecte de `/research/deep` |
+| `MAX_CONCURRENT_EXTRACTIONS` | `3` | Sections collectées en parallèle par `/research/deep`, et pages ouvertes en même temps dans le navigateur, toutes requêtes confondues |
 | `ENABLE_CACHING`, `CACHE_TTL_SECONDS` | `true`, `3600` | Cache d'extraction du gestionnaire (durée de vie en secondes) |
 | `WEBTOOLS_COMMIT` | `unknown` | Commit du code chargé, publié par `/health`. Passé au build de l'image (`--build-arg`), car l'image n'a pas de dépôt git |
-| `WEBTOOLS_PIPELINE_<CHAMP>` | voir section 1 | Réglages du pipeline |
+| `WEBTOOLS_PIPELINE_<CHAMP>` | voir section 1 | Réglages du pipeline. Un nom inconnu est signalé dans les journaux au démarrage |
 
 ### LLM
 

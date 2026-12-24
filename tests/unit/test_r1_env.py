@@ -45,3 +45,20 @@ async def test_la_cle_de_l_api_vient_du_env(tmp_path, monkeypatch: pytest.Monkey
             assert os.environ["WEBTOOLS_API_KEY"] == "cle-du-env"
     finally:
         os.environ.pop("WEBTOOLS_API_KEY", None)
+
+
+def test_drapeau_inconnu_signale_au_demarrage(monkeypatch, caplog) -> None:
+    from app import main
+    from app.services.engine_catalog import engine_catalog
+    from fastapi.testclient import TestClient
+
+    async def fait(*_args) -> bool:
+        return True
+
+    monkeypatch.setattr(main, "ensure_playwright_installed", fait)
+    monkeypatch.setattr(engine_catalog, "load", fait)
+    monkeypatch.setenv("WEBTOOLS_API_KEY", "cle")
+    monkeypatch.setenv("WEBTOOLS_PIPELINE_SINGLE_LLM_PASS_ENABLED", "0")
+    with caplog.at_level("WARNING"), TestClient(main.app):
+        pass
+    assert "WEBTOOLS_PIPELINE_SINGLE_LLM_PASS_ENABLED" in caplog.text
