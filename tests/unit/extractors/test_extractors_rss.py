@@ -97,3 +97,41 @@ async def test_chemins_usuels_essayes_ensemble() -> None:
     )
     assert res is None
     assert maximum > 1
+
+
+async def test_flux_demesure_abandonne_sans_etre_charge() -> None:
+    envoyes = 0
+
+    async def corps():  # type: ignore[no-untyped-def]
+        nonlocal envoyes
+        for _ in range(1000):
+            envoyes += 1
+            yield b" " * 100_000
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=corps(), headers=RSS_HEADERS)
+
+    html = '<link rel="alternate" type="application/rss+xml" href="/flux.xml">'
+    res = await RssExtractor().try_extract(
+        "https://site.test/", page=_page("text/html", html),
+        transport=httpx.MockTransport(handler), resolver=make_resolver(),
+    )
+    assert res is None
+    assert envoyes < 100
+
+
+async def test_flux_goutte_a_goutte_borne_en_duree() -> None:
+    async def corps():  # type: ignore[no-untyped-def]
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            yield b" "
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=corps(), headers=RSS_HEADERS)
+
+    async with asyncio.timeout(2):
+        res = await RssExtractor().try_extract(
+            "https://site.test/x", timeout=0.2,
+            transport=httpx.MockTransport(handler), resolver=make_resolver(),
+        )
+    assert res is None

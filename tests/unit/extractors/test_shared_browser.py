@@ -150,3 +150,33 @@ def test_utilisable_depuis_une_nouvelle_boucle_d_evenements() -> None:
 
     asyncio.run(visit())
     asyncio.run(visit())
+
+
+async def test_navigateur_ferme_si_tous_abandonnent_pendant_le_lancement() -> None:
+    launcher = Launcher()
+    gate = asyncio.Event()
+
+    async def slow() -> tuple[FakeBrowser, Any]:
+        await gate.wait()
+        return await launcher()
+
+    shared = SharedBrowser(max_pages=1, launcher=slow, idle_seconds=0.02)
+
+    async def visit() -> None:
+        async with shared.page():
+            pass
+
+    task = asyncio.create_task(visit())
+    await asyncio.sleep(0.01)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    gate.set()
+    await asyncio.sleep(0.15)
+    assert [b.closed for b in launcher.browsers] == [True]
+
+
+def test_service_workers_bloques() -> None:
+    """Leurs requetes echappent au filtre SSRF pose sur la page."""
+    from app.core.browser.shared_browser import _CONTEXT_OPTIONS
+
+    assert _CONTEXT_OPTIONS["service_workers"] == "block"

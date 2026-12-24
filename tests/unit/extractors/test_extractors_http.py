@@ -152,3 +152,23 @@ async def test_budget_des_textes_ne_coupe_pas_un_pdf_long(content_type: str, lu:
     )
     assert page.data == (b"%PDF-1.4 debut fin" if lu else b"")
     assert (page.error is None) is lu
+
+
+async def test_date_conservee_malgre_une_declaration_xml() -> None:
+    """XHTML : lxml refuse un texte qui annonce son encodage."""
+    corps = "<p>Le lancement a lieu le <time>25 décembre 2021</time> au centre spatial.</p>"
+    html = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE html>\n' + page_html(corps=corps)
+    res = await extract_static(await _fetch(_html(html)))
+    assert res is not None
+    assert "25 décembre 2021" in res.content
+
+
+@pytest.mark.parametrize("content_type", ["application/pdf", "application/octet-stream"])
+async def test_pdf_precede_d_octets_parasites(content_type: str) -> None:
+    page = await _fetch(_html(b"\r\n\n" + make_pdf(), content_type), url="https://site.test/doc")
+    assert page.is_pdf
+
+
+async def test_page_html_citant_la_signature_pdf_reste_du_texte() -> None:
+    page = await _fetch(_html("<p>Un PDF commence par %PDF-1.7</p>"))
+    assert page.is_text and not page.is_pdf

@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 # Chemins de flux les plus courants, testes dans cet ordre
 COMMON_FEED_PATHS = ["/feed", "/rss", "/rss.xml", "/feed/rss", "/?feed=rss2", "/atom.xml"]
 
+# Un flux est un index : au-dela, il est abandonne. Six sont lus ensemble, a des
+# adresses que la page choisit.
+MAX_FEED_BYTES = 5 * 1024 * 1024
+
 # Flux declares par une page : au plus autant de requetes.
 MAX_DECLARED_FEEDS = 3
 _LINK_TAG = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
@@ -37,7 +41,7 @@ class RssExtractor:
     async def try_extract(
         self,
         url: str,
-        timeout: int = 10,
+        timeout: float = 10,
         *,
         page: FetchedPage | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
@@ -72,7 +76,7 @@ class RssExtractor:
             transport=transport,
             event_hooks=safe_request_hooks(resolver),
         ) as client:
-            found = await asyncio.gather(*(self._fetch_feed(client, c) for c in candidates))
+            found = await asyncio.gather(*(self._fetch_feed(client, c, timeout) for c in candidates))
         for feed_url, items in zip(candidates, found):
             if items:
                 logger.info(f"Flux RSS trouve et exploite: {feed_url} ({len(items)} entrees)")
@@ -92,18 +96,28 @@ class RssExtractor:
                 feeds.append(urljoin(page.url, html.unescape(href.group(1))))
         return feeds[:MAX_DECLARED_FEEDS]
 
-    async def _fetch_feed(self, client: httpx.AsyncClient, feed_url: str) -> list[dict]:
+    async def _fetch_feed(
+        self, client: httpx.AsyncClient, feed_url: str, budget_s: float
+    ) -> list[dict]:
+        """Entrees du flux ; vide s'il est absent, demesure ou plus lent que `budget_s`."""
+        data = bytearray()
         try:
-            resp = await client.get(feed_url)
+            async with asyncio.timeout(budget_s), client.stream("GET", feed_url) as resp:
+                if resp.status_code != 200:
+                    return []
+                content_type = resp.headers.get("content-type", "")
+                async for chunk in resp.aiter_bytes():
+                    data += chunk
+                    if len(data) > MAX_FEED_BYTES:
+                        logger.info(f"Flux RSS trop volumineux, ignore: {feed_url}")
+                        return []
         except UnsafeURLError as e:
             logger.warning(f"Flux RSS ignore (SSRF) {feed_url}: {e}")
             return []
         except Exception as e:  # noqa: BLE001 - palier optionnel
             logger.debug(f"Flux RSS illisible {feed_url}: {e}")
             return []
-        if resp.status_code != 200:
-            return []
-        return self._items_of(resp.headers.get("content-type", ""), resp.content)
+        return self._items_of(content_type, bytes(data))
 
     def _items_of(self, content_type: str, data: bytes) -> list[dict]:
         if "xml" not in content_type.replace("xhtml+xml", "") and not data.lstrip()[:5] == b"<?xml":

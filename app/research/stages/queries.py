@@ -6,12 +6,10 @@ from typing import Any, Dict, List, Optional
 from app.research.context import ExecutionContext
 from app.research.pipeline_config import PipelineConfig
 from app.research.stages.services import StageServices
+from app.services.search_service import SEARCH_OPERATORS, SearXNGClient
 
 
 logger = logging.getLogger(__name__)
-
-
-SEARCH_OPERATORS = ("filetype:", "site:", "inurl:", "intitle:", '"')
 
 
 def search_pool_size(
@@ -44,8 +42,6 @@ async def cascade_engines(
     la liste est vide et le comportement est celui d'avant (best-effort).
     """
     from app.services.engine_catalog import engine_catalog
-
-    from app.services.search_service import SearXNGClient
 
     cfg = ctx.config if ctx is not None else svc.config
     choice: Dict[str, Any] = {

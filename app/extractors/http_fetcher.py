@@ -33,6 +33,12 @@ _TEXT_TYPES = ("text/", "application/xhtml", "application/xml", "application/rss
 _VAGUE_TYPES = ("", "application/octet-stream", "binary/octet-stream", "application/download")
 
 
+def has_pdf_signature(data: bytes) -> bool:
+    """La norme admet l'en-tete n'importe ou dans les 1 024 premiers octets."""
+    head = data[:1024]
+    return b"%PDF-" in head and not head.lstrip().startswith(b"<")
+
+
 def looks_like_pdf(url: str, content_type: str | None = None) -> bool:
     """Detecte un PDF par l'en-tete HTTP (fiable) ou l'extension (indicatif)."""
     if content_type and "application/pdf" in content_type.lower():
@@ -63,7 +69,7 @@ class FetchedPage:
     def is_pdf(self) -> bool:
         """PDF confirme par sa signature : une page d'erreur HTML servie avec
         un type menteur ne passe pas."""
-        return self.data.startswith(b"%PDF")
+        return has_pdf_signature(self.data)
 
     @property
     def is_text(self) -> bool:
@@ -136,7 +142,7 @@ async def _read_body(page: FetchedPage, response: httpx.Response, max_pdf_bytes:
     received = 0
     async for chunk in response.aiter_bytes():
         if not chunks and kind in _VAGUE_TYPES:
-            if chunk.startswith(b"%PDF"):
+            if has_pdf_signature(chunk):
                 limit = max_pdf_bytes
             elif kind and not pdf:
                 return  # binaire quelconque

@@ -74,3 +74,12 @@ def test_quick_sans_moteur_impose(client: TestClient, fake: FakeSearch) -> None:
     body = client.post("/api/v1/research/quick", json={"query": "cout solaire"}).json()
     assert body["success"] is True
     assert [c.engines for c in fake.queries] == [CHOISIS]
+
+
+@pytest.mark.parametrize("requete", ["trait site:ecologie.gouv.fr", "rapport filetype:pdf", '"trait de cote"'])
+def test_requete_a_operateur_sans_restriction(
+    client: TestClient, fake: FakeSearch, requete: str
+) -> None:
+    """Meme regle que la recherche approfondie : l'operateur cible deja."""
+    client.post("/api/v1/search", json={"query": requete})
+    assert [c.engines for c in fake.queries] == [None]

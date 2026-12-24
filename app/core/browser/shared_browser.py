@@ -37,6 +37,8 @@ _CONTEXT_OPTIONS: dict[str, Any] = {
     ),
     "locale": "fr-FR",
     "timezone_id": "Europe/Paris",
+    # Leurs requetes echappent au filtre SSRF, pose sur la page.
+    "service_workers": "block",
 }
 
 
@@ -120,7 +122,17 @@ class SharedBrowser:
     async def _start(self) -> _Instance:
         browser, stop = await self._launcher()
         logger.info("Chromium lance (%d pages simultanees au plus)", self._max_pages)
-        return _Instance(browser, stop)
+        instance = _Instance(browser, stop)
+        # Arme des maintenant : si tous les appelants ont abandonne pendant le
+        # lancement, aucune page ne le ferait et Chromium resterait ouvert.
+        self._cancel_idle()
+        self._idle = asyncio.create_task(self._close_when_idle(instance))
+        return instance
+
+    def _cancel_idle(self) -> None:
+        if self._idle is not None:
+            self._idle.cancel()
+            self._idle = None
 
     @asynccontextmanager
     async def page(self) -> AsyncIterator[Any]:
@@ -129,10 +141,9 @@ class SharedBrowser:
         if self._loop is not loop:
             self._bind(loop)
         async with self._slots:
-            if self._idle is not None:
-                self._idle.cancel()
-                self._idle = None
+            self._cancel_idle()
             instance = await self._instance()
+            self._cancel_idle()  # arme par le lancement
             instance.active += 1
             instance.served += 1
             try:
@@ -158,6 +169,7 @@ class SharedBrowser:
         if not current:
             await instance.shutdown()
         else:
+            self._cancel_idle()
             self._idle = asyncio.create_task(self._close_when_idle(instance))
 
     async def _close_when_idle(self, instance: _Instance) -> None:
@@ -169,16 +181,16 @@ class SharedBrowser:
 
     async def close(self) -> None:
         """Ferme le navigateur (arret du service)."""
-        launch, idle = self._launch, self._idle
-        self._launch = self._idle = None
-        if idle is not None:
-            idle.cancel()
+        launch = self._launch
+        self._launch = None
+        self._cancel_idle()
         if launch is None or self._loop is not asyncio.get_running_loop():
             return
         try:
             instance = await launch
         except Exception:  # noqa: BLE001 - lancement en echec : rien a fermer
             return
+        self._cancel_idle()
         await instance.shutdown()
 
 

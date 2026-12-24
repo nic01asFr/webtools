@@ -16,6 +16,10 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
+# Une requete a operateur cible deja : elle part a tous les moteurs, qui
+# filtrent chacun selon l'operateur, et non a ceux d'un seul axe.
+SEARCH_OPERATORS = ("filetype:", "site:", "inurl:", "intitle:", '"')
+
 # Recherches gardees en memoire (la plus ancienne sort) : sans borne, un
 # service lance des semaines gardait toutes les requetes jamais redemandees.
 SEARCH_CACHE_ENTRIES = 256
@@ -445,8 +449,8 @@ async def web_search(
     """Recherche sans moteur impose (/search, recherche rapide).
 
     Memes moteurs que l'axe generaliste de la recherche approfondie, au lieu
-    de tous les moteurs actifs a chaque appel. Aucun resultat, ou catalogue
-    indisponible : recherche sans selection.
+    de tous les moteurs actifs a chaque appel. Requete a operateur, aucun
+    resultat ou catalogue indisponible : recherche sans selection.
     """
     from app.research.pipeline_config import PipelineConfig
     from app.services.engine_catalog import DEFAULT_AXIS, engine_catalog
@@ -462,7 +466,7 @@ async def web_search(
             wait=SearXNGClient.engine_wait,
         )
 
-    engines = await select()
+    engines = [] if any(op in query for op in SEARCH_OPERATORS) else await select()
     if engines:
         found = await search_descending(
             client, query, engines, select, max_results=max_results, language=language

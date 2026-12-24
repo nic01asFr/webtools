@@ -38,13 +38,18 @@ _DROPPED_INLINE_TAGS = ("time", "output")
 _CHARSET = re.compile(rb"""charset\s*=\s*["']?\s*([A-Za-z0-9_:.-]+)""", re.IGNORECASE)
 
 
+_XML_DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
+
+
 def unwrap_dropped_inline(page_html: str) -> str:
     """Retire les balises que trafilatura supprime, en gardant leur texte."""
     import lxml.etree
     import lxml.html
 
     try:
-        tree = lxml.html.fromstring(page_html)
+        # lxml refuse un texte (deja decode) qui annonce un encodage : la page
+        # XHTML gardait ses balises, et trafilatura jetait ses dates.
+        tree = lxml.html.fromstring(_XML_DECLARATION.sub("", page_html, count=1))
     except (lxml.etree.ParserError, ValueError):
         return page_html
     lxml.etree.strip_tags(tree, *_DROPPED_INLINE_TAGS)
