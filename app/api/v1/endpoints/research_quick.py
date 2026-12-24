@@ -5,8 +5,10 @@ Version legere de /research/deep : une recherche, quelques extractions,
 une seule synthese avec citations - pas l'orchestration complete en 4 phases.
 """
 
+import asyncio
 import logging
 import re
+import time
 import unicodedata
 
 from fastapi import APIRouter, HTTPException, status
@@ -21,7 +23,7 @@ from app.api.models import (
 from app.core.llm import get_llm_client
 from app.core.llm.base import LLMClientError, LLMEmptyContentError, LLMTimeoutError
 from app.manager import ExtractorManager
-from app.services.search_service import searxng_client
+from app.services.search_service import SearchResult, searxng_client
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -40,6 +42,13 @@ QUICK_SOURCE_CHARS = 4000
 # Resultats demandes au moteur, en multiple du nombre de sources : le filtre
 # de pertinence en ecarte une partie avant extraction.
 QUICK_SEARCH_POOL_FACTOR = 2
+# Echeances. Le serveur MCP abandonne une recherche rapide a 120 s : la reponse
+# (ou l'erreur explicite) doit partir avant. Une page en retard sur
+# QUICK_COLLECT_SECONDS est ecartee et signalee, la reponse se fait sans elle.
+QUICK_PAGE_SECONDS = 30
+QUICK_COLLECT_SECONDS = 40.0
+QUICK_TOTAL_SECONDS = 110.0
+QUICK_PARALLEL_PAGES = 5
 _WORD_RE = re.compile(r"\w{3,}", re.UNICODE)
 
 # Messages renvoyes au client : un par categorie, le detail va dans les journaux.
@@ -147,6 +156,79 @@ def _quick_verify_answer() -> bool:
     return PipelineConfig.from_env().quick_verify_answer
 
 
+async def _collect_sources(
+    candidates: list[SearchResult], wanted: int, budget_s: float
+) -> tuple[list[dict], list[QuickResearchDiscardedSource], int]:
+    """Extrait `wanted` sources en parallele, dans la limite de `budget_s`.
+
+    Une source en echec est remplacee par le resultat suivant. Rend (sources
+    extraites dans l'ordre des resultats, sources ecartees, nombre tente).
+    """
+    extracted: dict[int, dict] = {}
+    discarded: dict[int, str] = {}
+    running: dict[asyncio.Task, int] = {}
+    deadline = time.monotonic() + budget_s
+    started = 0
+
+    async def _extract(result: SearchResult) -> dict | str:
+        """Source extraite, ou raison de l'ecart."""
+        try:
+            page = await manager.extract(
+                url=result.url, extraction_type="general",
+                options=ExtractionOptions(timeout=QUICK_PAGE_SECONDS),
+            )
+        except Exception as exc:  # noqa: BLE001 - une page en panne n'arrete pas les autres
+            logger.warning("Extraction echouee pour %s: %s", result.url, exc)
+            return "extraction_echouee"
+        if not page.success:
+            logger.warning("Extraction sans succes pour %s: %s", result.url, page.error)
+            return "extraction_echouee"
+        if not page.content:
+            return "contenu_vide"
+        return {
+            "title": result.title, "url": result.url, "content": page.content,
+            "score": getattr(result, "score", 0.0),
+        }
+
+    try:
+        while True:
+            while (
+                started < len(candidates)
+                and len(extracted) + len(running) < wanted
+                and len(running) < QUICK_PARALLEL_PAGES
+            ):
+                running[asyncio.create_task(_extract(candidates[started]))] = started
+                started += 1
+            remaining = deadline - time.monotonic()
+            if not running or remaining <= 0:
+                break
+            done, _ = await asyncio.wait(
+                running, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                rank, outcome = running.pop(task), task.result()
+                if isinstance(outcome, str):
+                    discarded[rank] = outcome
+                else:
+                    extracted[rank] = outcome
+        for rank in running.values():
+            logger.warning("Extraction trop lente, page ecartee : %s", candidates[rank].url)
+            discarded[rank] = "delai_depasse"
+    finally:
+        for task in running:
+            task.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
+
+    return (
+        [extracted[rank] for rank in sorted(extracted)],
+        [
+            QuickResearchDiscardedSource(url=candidates[rank].url, reason=discarded[rank])
+            for rank in sorted(discarded)
+        ],
+        started,
+    )
+
+
 async def _verify_and_correct(
     llm_client, messages: list, answer: str, sources: list[tuple[str, str]]
 ) -> tuple[str, dict]:
@@ -195,6 +277,11 @@ async def research_quick(request: QuickResearchRequest) -> QuickResearchResponse
     Un modele qui ne repond rien ou une panne du moteur donnent une erreur
     HTTP (502 ou 504), pas une reponse vide en succes.
     """
+    deadline = time.monotonic() + QUICK_TOTAL_SECONDS
+
+    def remaining() -> float:
+        return max(0.0, deadline - time.monotonic())
+
     try:
         try:
             search_results = await searxng_client.search(
@@ -233,33 +320,15 @@ async def research_quick(request: QuickResearchRequest) -> QuickResearchResponse
                     request.query,
                 )
 
-        attempted = search_results[: request.max_sources]
-        extracted: list[dict] = []
-        for r in attempted:
-            try:
-                result = await manager.extract(
-                    url=r.url, prompt=request.query, extraction_type="general",
-                    llm_client=llm_client, options=ExtractionOptions(timeout=30)
-                )
-            except Exception as e:
-                logger.warning("Extraction echouee pour %s: %s", r.url, e)
-                discarded.append(QuickResearchDiscardedSource(url=r.url, reason="extraction_echouee"))
-                continue
-            if not result.success:
-                logger.warning("Extraction sans succes pour %s: %s", r.url, result.error)
-                discarded.append(QuickResearchDiscardedSource(url=r.url, reason="extraction_echouee"))
-            elif not result.content:
-                discarded.append(QuickResearchDiscardedSource(url=r.url, reason="contenu_vide"))
-            else:
-                extracted.append({
-                    "title": r.title, "url": r.url, "content": result.content,
-                    "score": getattr(r, "score", 0.0),
-                })
+        extracted, failures, attempted = await _collect_sources(
+            search_results, request.max_sources, min(QUICK_COLLECT_SECONDS, remaining())
+        )
+        discarded.extend(failures)
 
         if not extracted:
             return QuickResearchResponse.from_error(
                 query=request.query, error_message="Aucune source exploitable",
-                sources_attempted=len(attempted), discarded=discarded,
+                sources_attempted=attempted, discarded=discarded,
             )
 
         if _quick_uses_chunk_selection():
@@ -281,11 +350,11 @@ async def research_quick(request: QuickResearchRequest) -> QuickResearchResponse
             {"role": "user", "content": f"Question: {request.query}\n\nSources:\n{context}"}
         ]
         try:
-            answer = await llm_client.generate(messages=messages)
+            answer = await asyncio.wait_for(llm_client.generate(messages=messages), remaining())
         except LLMEmptyContentError:
             logger.error("Recherche rapide : reponse vide du modele pour '%s'", request.query)
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=MSG_LLM_EMPTY)
-        except LLMTimeoutError:
+        except (LLMTimeoutError, TimeoutError):
             logger.error("Recherche rapide : echeance du modele pour '%s'", request.query)
             raise HTTPException(status.HTTP_504_GATEWAY_TIMEOUT, detail=MSG_LLM_TIMEOUT)
         except LLMClientError:
@@ -298,10 +367,18 @@ async def research_quick(request: QuickResearchRequest) -> QuickResearchResponse
 
         verification = None
         if _quick_verify_answer():
-            answer, verification = await _verify_and_correct(
-                llm_client, messages, answer,
-                [(e["title"], text) for e, text in zip(extracted, texts)],
-            )
+            try:
+                answer, verification = await asyncio.wait_for(
+                    _verify_and_correct(
+                        llm_client, messages, answer,
+                        [(e["title"], text) for e, text in zip(extracted, texts)],
+                    ),
+                    remaining(),
+                )
+            except TimeoutError:
+                # Echeance de la requete : la reponse part, signalee non verifiee.
+                logger.warning("Recherche rapide : verification interrompue par l'echeance")
+                verification = {"verifiee": False, "erreur": "TimeoutError"}
 
         # La pertinence est le score du moteur de recherche, quand il existe.
         sources = [
@@ -313,7 +390,7 @@ async def research_quick(request: QuickResearchRequest) -> QuickResearchResponse
         ]
         return QuickResearchResponse(
             query=request.query, answer=answer, sources=sources,
-            sources_attempted=len(attempted), sources_extracted=len(extracted),
+            sources_attempted=attempted, sources_extracted=len(extracted),
             sources_discarded=len(discarded), discarded=discarded, success=True,
             verification=verification,
         )
