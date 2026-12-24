@@ -41,7 +41,7 @@ périmé ou si un champ manque.
 
 <!-- DEBUT-GENERE : ne pas modifier a la main, voir docs/generer_configuration.py -->
 
-### Drapeaux à mesurer (type B) : 26 champs
+### Drapeaux à mesurer (type B) : 27 champs
 
 | Nom | Type | Défaut | Variable d'environnement | Effet | Campagne | Valeur essayée |
 |---|---|---|---|---|---|---|
@@ -68,6 +68,7 @@ périmé ou si un champ manque.
 | `search_relevance_gate` | bool | `true` | `WEBTOOLS_PIPELINE_SEARCH_RELEVANCE_GATE` | vrai : resultat sans terme commun avec la requete ecarte (deux pour arXiv) | citecheck (benchmarks/CITATIONS.md) | `false` |
 | `deep_verify_rewrite` | bool | `false` | `WEBTOOLS_PIPELINE_DEEP_VERIFY_REWRITE` | recherche approfondie : la reecriture d'une section fautive est reverifiee, gardee si elle a moins de phrases fautives, citations completees avec ses propres verdicts | citecheck sur rejeu (benchmarks/CITATIONS.md) | `true` |
 | `synthesis_v3` | bool | `true` | `WEBTOOLS_PIPELINE_SYNTHESIS_V3` | faux : prompt de redaction precedent (URL recopiees, passages en JSON) | citecheck sur rejeu (benchmarks/CITATIONS.md) | `false` |
+| `extraction_http_first` | bool | `true` | `WEBTOOLS_PIPELINE_EXTRACTION_HTTP_FIRST` | page lue sans navigateur quand son HTML suffit | mesure du 24/12/2026 (40 pages) | `true` |
 | `plan_prompt_v2` | bool | `false` | `WEBTOOLS_PIPELINE_PLAN_PROMPT_V2` | prompt de plan sans ancien JSON ni exemples, contexte reduit (C33) | hors campagne | `true` |
 | `targeted_search_skip_structured` | bool | `true` | `WEBTOOLS_PIPELINE_TARGETED_SEARCH_SKIP_STRUCTURED` | recherche ciblee sans appel LLM d'extraction structuree (C36, C79) | hors campagne | `false` |
 | `quick_uses_chunk_selection` | bool | `false` | `WEBTOOLS_PIPELINE_QUICK_USES_CHUNK_SELECTION` | /research/quick: passages choisis par pertinence au lieu de 2000 car. de tete (C63) | hors campagne | `true` |
@@ -243,7 +244,7 @@ périmé ou si un champ manque.
 | `enrichment_regenerate_temperature` | float | `0.1` | `WEBTOOLS_PIPELINE_ENRICHMENT_REGENERATE_TEMPERATURE` | temperature de la regeneration de section (v1 et v2) |
 | `deadline_cancel_grace_seconds` | float | `15.0` | `WEBTOOLS_PIPELINE_DEADLINE_CANCEL_GRACE_SECONDS` | attente maximale du nettoyage du pipeline annule avant le rapport partiel |
 
-Total : 145 champs, soit tous ceux de `PipelineConfig`.
+Total : 146 champs, soit tous ceux de `PipelineConfig`.
 
 <!-- FIN-GENERE -->
 

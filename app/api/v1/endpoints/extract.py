@@ -6,7 +6,7 @@ import logging
 from fastapi import APIRouter, HTTPException, status
 
 from app.api.models import ExtractRequest, ExtractResponse
-from app.manager import ExtractorManager
+from app.manager import shared_manager
 from app.core.llm import get_llm_client
 from app.core.llm.base import BaseLLMClient, LLMClientError
 from app.core.llm.factory import LLMFactory
@@ -18,8 +18,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Instance globale du manager
-manager = ExtractorManager()
+manager = shared_manager
 
 # Messages renvoyes au client : un par categorie, le detail va dans les journaux.
 MSG_BAD_LLM_CONFIG = "Configuration LLM invalide"

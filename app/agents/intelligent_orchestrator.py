@@ -23,7 +23,7 @@ from datetime import datetime
 
 from app.core.llm.base import BaseLLMClient
 from app.services.search_service import searxng_client
-from app.manager import ExtractorManager
+from app.manager import shared_manager
 from app.core.data_extractor import GenericDataExtractor
 from app.research.context import ExecutionContext
 from app.research.diagnostics import Diagnostics
@@ -71,7 +71,7 @@ class IntelligentOrchestrator:
         self.search_client = search_client if search_client is not None else searxng_client
 
         # Outils injectes ou construits par defaut
-        self.extractor_manager = extractor_manager if extractor_manager is not None else ExtractorManager()
+        self.extractor_manager = extractor_manager if extractor_manager is not None else shared_manager
         self.data_extractor = GenericDataExtractor(llm_client)
 
     def services(self) -> StageServices:

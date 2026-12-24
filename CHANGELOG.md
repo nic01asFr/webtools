@@ -10,9 +10,9 @@
   abouti sur aucune des 9 pages où il a été lancé.
 - **`/api/v1/extract`**. Champs retirés et désormais refusés (422) :
   `extraction_type`, `options.use_agent`, `options.single_llm_pass_enabled`,
-  `options.headless`, `options.enable_ocr`. Les trois premiers ne servaient
-  qu'à l'agent et à la réécriture d'une page par le LLM, `enable_ocr` n'était
-  lu nulle part. `metadata.llm_disponible` disparaît.
+  `options.headless`, `options.enable_ocr`. Elles ne servaient
+  qu'à l'agent et à la réécriture d'une page par le LLM ; `enable_ocr` n'était
+  lue nulle part. `metadata.llm_disponible` disparaît.
 - **`prompt` a maintenant un effet** : un appel LLM applique la consigne au
   texte de la page et `content` porte sa réponse (`metadata.prompt_applied`).
   Auparavant, une page lue normalement ignorait la consigne en silence.
@@ -28,9 +28,28 @@
 
 - Serveur MCP : le rapport partiel d'une recherche lancée en arrière-plan est
   rendu par `webtools_research_deep_status` au lieu d'être perdu.
+- L'API démarre avec un `.env` conforme à `.env.example` : les variables que
+  `Settings` ne déclare pas (dont `WEBTOOLS_API_KEY`) la faisaient échouer.
 - `/research/quick` : pages extraites en parallèle, source en échec remplacée
   par le résultat suivant, page trop lente écartée et signalée
   (`delai_depasse`), réponse ou erreur 504 avant les 120 s du client MCP.
+
+### Rapidité et mémoire
+
+- **Pages lues sans navigateur quand leur HTML suffit** (palier `http`). Une
+  requête au lieu de HEAD, GET puis Chromium. Sur 40 pages des journaux de
+  production, le texte couvre au moins 99 % de celui du navigateur sur les 26
+  pages lues des deux manières. Le navigateur prend le relais pour les pages
+  courtes, dynamiques ou refusées. Drapeau : `extraction_http_first`.
+- **Un seul Chromium pour tout le service**, un contexte isolé par page ;
+  `MAX_CONCURRENT_EXTRACTIONS` borne maintenant les pages ouvertes par toutes
+  les requêtes ensemble. Images, polices et médias ne sont plus chargés.
+  L'attente fixe de 2 s devient une attente de la stabilité du texte (5 s au plus).
+- Cache d'extraction commun à tous les endpoints ; deux demandes simultanées
+  de la même page n'en font qu'une.
+- Flux RSS : ceux que la page déclare sont essayés d'abord, sinon les chemins
+  usuels ensemble et non l'un après l'autre.
+- Encodage des pages : l'UTF-8 valide prime sur un en-tête erroné.
 
 ### Dépendances
 

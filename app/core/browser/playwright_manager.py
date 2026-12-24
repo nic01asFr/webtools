@@ -175,6 +175,9 @@ def reset_playwright_state() -> None:
 # Schemas locaux au navigateur : ils ne produisent aucune requete reseau.
 _LOCAL_SCHEMES = ("data", "blob", "about")
 
+# Inutiles a la lecture du texte.
+_SKIPPED_RESOURCES = ("image", "media", "font")
+
 
 async def install_ssrf_route(
     page: Any, resolver: Resolver | None = None
@@ -182,13 +185,16 @@ async def install_ssrf_route(
     """
     Filtre toutes les requetes de la page (navigation, redirections,
     sous-ressources, XHR) : celles qui visent une adresse interne sont
-    abandonnees. Retourne la liste (alimentee au fil de l'eau) des URL
+    abandonnees, de meme que les images, polices et medias. Retourne la liste (alimentee au fil de l'eau) des URL
     refusees, pour que l'appelant puisse expliquer un echec de navigation.
     """
     blocked: list[str] = []
 
     async def _handler(route: Any, request: Any) -> None:
         url = request.url
+        if getattr(request, "resource_type", None) in _SKIPPED_RESOURCES:
+            await route.abort("aborted")
+            return
         try:
             local = urlparse(url).scheme in _LOCAL_SCHEMES
         except ValueError:
@@ -207,5 +213,3 @@ async def install_ssrf_route(
 
     await page.route("**/*", _handler)
     return blocked
-
-

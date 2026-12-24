@@ -273,14 +273,14 @@ async def create_orchestrator(config: PipelineConfig, section_budget_timeout: in
     llm_client = await get_llm_client()
     # Rejeu de la collecte (V4-3) : actif seulement si WEBTOOLS_REPLAY_MODE est
     # pose ; la recherche et l'extraction sont alors enregistrees ou rejouees.
-    from app.manager import ExtractorManager
+    from app.manager import shared_manager
     from app.research.replay import ReplayPlanLLM, build_replay_clients, read_replay_env
     from app.services.search_service import searxng_client
 
     mode, directory = read_replay_env()
     if mode:
         search_client, extractor_manager = build_replay_clients(
-            mode, directory, searxng_client, ExtractorManager()
+            mode, directory, searxng_client, shared_manager
         )
         return IntelligentOrchestrator(
             ReplayPlanLLM(mode, directory, llm_client),

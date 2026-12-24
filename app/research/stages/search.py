@@ -104,6 +104,7 @@ async def targeted_search_with_cause(
                     options=ExtractionOptions(
                         timeout=cfg.targeted_extract_timeout,
                         rss_tier_root_only=cfg.rss_tier_root_only,
+                        http_first=cfg.extraction_http_first,
                     ),
                 )
 

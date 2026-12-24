@@ -59,6 +59,8 @@ async def lifespan(app: FastAPI):
     # Shutdown : l'instance partagee du client LLM (C50) ferme son pool HTTP.
     from app.core.llm import close_llm_client
     await close_llm_client()
+    from app.core.browser.shared_browser import shared_browser
+    await shared_browser.close()
     logger.info("Arrêt de Webtools Service...")
 
 
@@ -77,7 +79,7 @@ OpenAI hébergé sur SSPCloud (`qwen3-6-35b-moe`) ; la recherche passe par SearX
 **Entrée** : `url`, et en option `prompt` (consigne appliquée au texte extrait
 par un appel LLM), `llm_config` (LLM qui applique la consigne, refusé sans
 `prompt`) et `options` (`timeout` de 5 à 300 s, `try_rss_first`,
-`rss_tier_root_only`).
+`rss_tier_root_only`, `http_first`).
 **Sortie** : `success`, `url`, `content_type`, `title`, `content`, `metadata`,
 `error`. Les adresses non publiques sont refusées.
 

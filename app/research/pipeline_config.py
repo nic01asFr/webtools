@@ -102,6 +102,10 @@ class PipelineConfig:
     # score, et un JSON coupe y echouait sans trace.
     targeted_search_skip_structured: bool = True  # recherche ciblee sans appel LLM d'extraction structuree (C36, C79)
     chunking_v2: bool = False  # transmis a document_to_chunk_items (C73)
+    # Mesure du 24/12/2026 sur 40 pages des journaux de production : texte
+    # couvrant au moins 99 % de celui du navigateur sur les 26 pages lues des
+    # deux manieres, en 0,1 a 5 s au lieu de 3 a 10 s.
+    extraction_http_first: bool = True  # page lue sans navigateur quand son HTML suffit
     # Vrai par defaut depuis le 12/11/2026 : constate deux fois en production,
     # le flux RSS d'un site etait rendu comme contenu d'un article (C56).
     rss_tier_root_only: bool = True  # palier RSS reserve a la racine du site ou aux flux

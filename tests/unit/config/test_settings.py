@@ -49,3 +49,14 @@ def test_accesseur_searxng_retire_la_barre_finale(monkeypatch: pytest.MonkeyPatc
         config, "settings", Settings(searxng_base_url="http://x:8080/", _env_file=None)
     )
     assert config.get_searxng_base_url() == "http://x:8080"
+
+
+def test_env_conforme_a_l_exemple_accepte(tmp_path, monkeypatch) -> None:
+    # .env porte aussi les variables du serveur MCP, de SearXNG et de la cle
+    # d'API, que Settings ne declare pas : elles faisaient echouer l'import.
+    from app.core.config import Settings
+
+    env = tmp_path / ".env"
+    env.write_text("WEBTOOLS_API_KEY=x\nMCP_ACCESS_TOKEN=y\nMAX_CONCURRENT_EXTRACTIONS=7\n")
+    monkeypatch.delenv("MAX_CONCURRENT_EXTRACTIONS", raising=False)
+    assert Settings(_env_file=env).max_concurrent_extractions == 7

@@ -62,6 +62,11 @@ class ExtractionOptions(BaseModel):
         default_factory=lambda: _pipeline_default("rss_tier_root_only"),
         description="Ne tenter le palier RSS que pour la racine du site ou un flux"
     )
+    http_first: bool = Field(
+        default_factory=lambda: _pipeline_default("extraction_http_first"),
+        description="Lire la page sans navigateur quand son HTML suffit ; "
+                    "faux : toujours passer par le navigateur"
+    )
 
 
 class ExtractRequest(BaseModel):

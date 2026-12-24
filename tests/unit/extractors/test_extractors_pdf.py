@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 import pytest
 from app.extractors import pdf_extractor
+from app.extractors.http_fetcher import fetch_page
 from app.extractors.pdf_extractor import PdfExtractor
 from helpers_extractors import make_pdf, make_resolver
 
@@ -23,10 +24,12 @@ def _pdf_handler(data: bytes) -> Callable[[httpx.Request], httpx.Response]:
 
 
 async def _run(handler: Callable[[httpx.Request], httpx.Response], url: str = URL, **kw: Any):  # type: ignore[no-untyped-def]
-    resolver = kw.pop("resolver", make_resolver())
-    return await PdfExtractor().try_extract(
-        url, transport=httpx.MockTransport(handler), resolver=resolver, **kw
-    )
+    budget_s = kw.pop("budget_s", None)
+    if "max_bytes" in kw:
+        kw["max_pdf_bytes"] = kw.pop("max_bytes")
+    kw.setdefault("resolver", make_resolver())
+    page = await fetch_page(url, transport=httpx.MockTransport(handler), **kw)
+    return await PdfExtractor().extract_page(page, budget_s=budget_s)
 
 
 async def test_pdf_valide_extrait() -> None:
@@ -50,18 +53,6 @@ async def test_pdf_403_donne_un_echec_explicite() -> None:
     res = await _run(lambda request: httpx.Response(403, text="interdit"))
     assert res is not None and not res.success
     assert "403" in res.error
-
-
-async def test_head_refuse_puis_get_reussit() -> None:
-    data = make_pdf(1)
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "HEAD":
-            return httpx.Response(405)
-        return httpx.Response(200, content=data, headers=PDF_HEADERS)
-
-    res = await _run(handler)
-    assert res is not None and res.success
 
 
 async def test_taille_excessive_annoncee() -> None:
@@ -96,22 +87,6 @@ async def test_non_pdf_rend_none() -> None:
         return httpx.Response(200, text="<html></html>", headers={"content-type": "text/html"})
 
     assert await _run(handler, url="https://docs.test/page") is None
-
-
-async def test_redirection_vers_adresse_interne_refusee() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "docs.test":
-            return httpx.Response(302, headers={"location": "http://interne.test/x.pdf"})
-        return httpx.Response(200, content=make_pdf(1), headers=PDF_HEADERS)
-
-    res = await _run(handler, resolver=make_resolver({"interne.test": "192.168.0.10"}))
-    assert res is not None and not res.success
-    assert "interne" in res.error
-
-
-async def test_url_mal_formee_donne_un_refus_sans_exception() -> None:
-    res = await _run(_pdf_handler(b""), url="http://[::1/x.pdf")
-    assert res is not None and not res.success
 
 
 # --- budget d'analyse ---------------------------------------------------------

@@ -2,8 +2,9 @@
 
 from typing import Any
 
+from app.core.browser.playwright_manager import install_ssrf_route
 from app.extractors.direct_extractor import DirectExtractor
-from helpers_extractors import FakePage, make_resolver, page_factory_for
+from helpers_extractors import FakePage, FakeRequest, FakeRoute, make_resolver, page_factory_for
 
 URL = "https://site.test/article"
 HTML = (
@@ -15,7 +16,7 @@ HTML = (
 
 async def _run(page: FakePage, resolver: Any | None = None):  # type: ignore[no-untyped-def]
     return await DirectExtractor().extract(
-        URL, "", page_factory=page_factory_for(page), resolver=resolver or make_resolver()
+        URL, page_factory=page_factory_for(page), resolver=resolver or make_resolver()
     )
 
 
@@ -72,3 +73,38 @@ async def test_redirection_interne_bloquee() -> None:
     res = await _run(page, make_resolver({"interne.test": "10.0.0.1"}))
     assert not res.success
     assert "interne" in res.error
+
+
+# --- attente du contenu et sous-ressources --------------------------------------
+
+
+async def test_page_deja_complete_lue_sans_attente_fixe() -> None:
+    page = FakePage(status=200, html=HTML)
+    assert (await _run(page)).success
+    assert page.waited_ms < 1000
+
+
+async def test_contenu_charge_par_javascript_attendu() -> None:
+    page = FakePage(status=200, html=HTML)
+    page.text_lengths = [0] * 10 + [4000]
+    assert (await _run(page)).success
+    assert 2500 <= page.waited_ms < 4000
+
+
+async def test_attente_du_contenu_bornee() -> None:
+    page = FakePage(status=200, html=HTML)
+    page.text_lengths = [0]
+    await _run(page)
+    assert page.waited_ms <= 5000
+
+
+async def test_images_polices_et_medias_non_charges() -> None:
+    page = FakePage(status=200, html=HTML)
+    await install_ssrf_route(page, make_resolver())
+    issues = {}
+    for kind in ("image", "font", "media", "script", "xhr"):
+        route = FakeRoute()
+        await page.handler(route, FakeRequest(f"https://site.test/{kind}", kind))
+        issues[kind] = route.action
+    assert issues["script"] == issues["xhr"] == "continue"
+    assert all(issues[k].startswith("abort") for k in ("image", "font", "media"))

@@ -54,11 +54,11 @@ ceux que le code lit.
 | `url` | texte, obligatoire | Commence par `http://` ou `https://`. Les adresses non publiques sont refusées (garde SSRF) |
 | `prompt` | texte, optionnel | Consigne appliquée au texte extrait par un appel LLM : `content` est alors la réponse du modèle. Absent : texte de la page, sans LLM |
 | `llm_config` | objet, optionnel | `provider`, `api_key`, `model`, `base_url` : LLM qui applique `prompt` (celui du service par défaut). Refusé (422) sans `prompt` |
-| `options` | objet, optionnel | `timeout` (5 à 300 s, défaut 45), `try_rss_first`, `rss_tier_root_only`. Un champ inconnu est refusé (422) |
+| `options` | objet, optionnel | `timeout` (5 à 300 s, défaut 45), `try_rss_first`, `rss_tier_root_only`, `http_first`. Un champ inconnu est refusé (422) |
 
 Réponse : `success`, `url`, `content_type`, `title`, `content`, `metadata`,
-`error`. `metadata.extraction_tier` dit comment la page a été lue (`pdf`,
-`rss`, `direct`). Avec `prompt`, `metadata.prompt_applied` dit si la
+`error`. `metadata.extraction_tier` dit comment la page a été lue : `pdf`,
+`rss`, `http` (HTML suffisant sans navigateur) ou `direct` (navigateur). Avec `prompt`, `metadata.prompt_applied` dit si la
 consigne a été appliquée ; sinon `content` reste le texte de la page et
 `metadata.prompt_error` vaut `llm_non_configure`, `llm_delai_depasse` ou
 `llm_en_echec`.

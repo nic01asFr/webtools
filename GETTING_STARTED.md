@@ -209,7 +209,7 @@ app/
   research/                  configuration, contexte, citations, invariants, rejeu
     stages/                  une étape du pipeline par module
   core/                      configuration, clients LLM (llm/), navigateur (browser/)
-  extractors/                pages web, PDF, RSS
+  extractors/                lecture HTTP, navigateur, PDF, RSS
   services/                  client SearXNG, catalogue de moteurs
   manager.py                 chaîne d'extraction et cache
   utils/                     découpage en passages, langue, garde SSRF

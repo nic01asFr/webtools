@@ -31,6 +31,7 @@ EXPECTED_DEFAULTS: dict[str, Any] = {
     "targeted_search_skip_structured": True,
     "chunking_v2": False,
     "rss_tier_root_only": True,
+    "extraction_http_first": True,
     "search_zero_result_fallback": True,
     "quick_uses_chunk_selection": False,
     "quick_verify_answer": False,

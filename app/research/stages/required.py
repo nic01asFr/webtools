@@ -54,6 +54,7 @@ async def extract_required_sources(
     cfg = ctx.config
     options = ExtractionOptions(
         rss_tier_root_only=cfg.rss_tier_root_only,
+        http_first=cfg.extraction_http_first,
     )
     plan_sources: list[dict[str, Any]] = []
 

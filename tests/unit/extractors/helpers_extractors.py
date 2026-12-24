@@ -69,8 +69,9 @@ class FakeRoute:
 
 
 class FakeRequest:
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, resource_type: str = "document") -> None:
         self.url = url
+        self.resource_type = resource_type
 
 
 class FakePage:
@@ -84,6 +85,8 @@ class FakePage:
         self.requests = requests or []
         self.handler: Callable[..., Any] | None = None
         self.closed = False
+        self.waited_ms = 0
+        self.text_lengths = [5000]
 
     async def route(self, pattern: str, handler: Callable[..., Any]) -> None:
         assert pattern == "**/*"
@@ -99,7 +102,13 @@ class FakePage:
         return FakeResponse(self.status)
 
     async def wait_for_timeout(self, ms: int) -> None:
-        return None
+        self.waited_ms += ms
+
+    async def evaluate(self, script: str) -> int:
+        """Longueur du texte visible : `text_lengths` au fil des mesures."""
+        if len(self.text_lengths) > 1:
+            return self.text_lengths.pop(0)
+        return self.text_lengths[0]
 
     async def content(self) -> str:
         return self.html
@@ -113,7 +122,7 @@ class FakePage:
 
 def page_factory_for(page: FakePage) -> Callable[..., Any]:
     @asynccontextmanager
-    async def _factory(headless: bool = True) -> AsyncIterator[FakePage]:
+    async def _factory() -> AsyncIterator[FakePage]:
         yield page
 
     return _factory

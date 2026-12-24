@@ -20,14 +20,14 @@ from app.api.models import (
 )
 from app.core.llm import get_llm_client
 from app.core.llm.base import LLMClientError, LLMEmptyContentError, LLMTimeoutError
-from app.manager import ExtractorManager
+from app.manager import shared_manager
 from app.services.search_service import SearchResult, searxng_client
 from app.utils.passages import select_passages, source_text
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-manager = ExtractorManager()
+manager = shared_manager
 
 # Budget par source quand la selection globale de passages est active.
 SOURCE_HEAD_CHARS = 2000

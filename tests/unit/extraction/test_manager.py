@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from app.api.models import ExtractionOptions, WebResult
+from app.extractors.http_fetcher import FetchedPage
 from app.manager import ExtractorManager, is_site_root_or_feed
 from app.utils.url_safety import UnsafeURLError
 from pydantic import ValidationError
@@ -26,13 +27,14 @@ class FakeTier:
         self.calls = 0
         self.options: dict[str, Any] | None = None
 
-    async def try_extract(
-        self, url: str, timeout: int = 10, **_kwargs: Any
-    ) -> WebResult | None:
+    async def try_extract(self, url: str, **_kwargs: Any) -> WebResult | None:
         self.calls += 1
         if self.delay:
             await asyncio.sleep(self.delay)
         return self.result.model_copy(deep=True) if self.result else None
+
+    async def extract_page(self, page: FetchedPage, **kwargs: Any) -> WebResult | None:
+        return await self.try_extract(page.url, **kwargs)
 
     async def extract(self, url, options=None) -> WebResult:
         self.calls += 1
@@ -48,8 +50,23 @@ def ok(url: str, content: str = "contenu", **metadata: Any) -> WebResult:
     )
 
 
-def make_manager(pdf=None, rss=None, direct=None, **kwargs: Any) -> ExtractorManager:
+class FakeFetch:
+    """Doublure du palier HTTP : rend la page donnee, vide par defaut."""
+
+    def __init__(self, html: str = "", status: int = 200, delay: float = 0.0):
+        self.html, self.status, self.delay = html, status, delay
+        self.calls = 0
+
+    async def __call__(self, url: str, *, text_budget_s: float) -> FetchedPage:
+        self.calls += 1
+        self.text_budget_s = text_budget_s
+        await asyncio.sleep(self.delay)
+        return FetchedPage(url=url, status=self.status, content_type="text/html", data=self.html.encode())
+
+
+def make_manager(pdf=None, rss=None, direct=None, fetch=None, **kwargs: Any) -> ExtractorManager:
     manager = ExtractorManager(cache_ttl_seconds=300, enable_caching=True, **kwargs)
+    manager.fetch = fetch or FakeFetch()
     manager.pdf_extractor = pdf or FakeTier(None)
     manager.rss_extractor = rss or FakeTier(None)
     manager.direct_extractor = direct or FakeTier(ok(ARTICLE))
@@ -272,9 +289,7 @@ async def test_budget_partage_entre_paliers() -> None:
     direct = FakeTier(ok(ARTICLE))
 
     class SlowTier(FakeTier):
-        async def try_extract(
-            self, url: str, timeout: int = 10, **_kwargs: Any
-        ) -> WebResult | None:
+        async def try_extract(self, url: str, **_kwargs: Any) -> WebResult | None:
             self.calls += 1
             now[0] += 0.4
             return None
@@ -303,9 +318,7 @@ async def test_paliers_suivants_recoivent_le_temps_restant() -> None:
     manager._clock = lambda: now[0]
 
     class SlowRss(FakeTier):
-        async def try_extract(
-            self, url: str, timeout: int = 10, **_kwargs: Any
-        ) -> WebResult | None:
+        async def try_extract(self, url: str, **_kwargs: Any) -> WebResult | None:
             now[0] += 20.0
             return None
 
@@ -378,9 +391,7 @@ async def test_le_palier_pdf_recoit_le_budget_restant() -> None:
     seen: dict[str, Any] = {}
 
     class PdfSpy(FakeTier):
-        async def try_extract(
-            self, url: str, timeout: int = 10, **kwargs: Any
-        ) -> WebResult | None:
+        async def try_extract(self, url: str, **kwargs: Any) -> WebResult | None:
             seen.update(kwargs)
             return ok(url)
 
@@ -388,3 +399,115 @@ async def test_le_palier_pdf_recoit_le_budget_restant() -> None:
     result = await manager.extract(ARTICLE, options=ExtractionOptions(timeout=45))
     assert result.success
     assert 44 < seen["budget_s"] <= 45
+
+
+# --- palier HTTP ------------------------------------------------------------
+
+PAGE_HTML = (
+    "<html><head><title>T</title></head><body><article><p>"
+    + "Une phrase de contenu assez longue. " * 60
+    + "</p></article></body></html>"
+)
+
+
+async def test_page_lisible_sans_navigateur() -> None:
+    direct = FakeTier(ok(ARTICLE))
+    manager = make_manager(direct=direct, fetch=FakeFetch(PAGE_HTML))
+    result = await manager.extract(ARTICLE)
+    assert result.metadata["extraction_tier"] == "http"
+    assert direct.calls == 0
+
+
+async def test_drapeau_http_coupe_navigateur_toujours_utilise() -> None:
+    direct = FakeTier(ok(ARTICLE))
+    manager = make_manager(direct=direct, fetch=FakeFetch(PAGE_HTML))
+    result = await manager.extract(ARTICLE, options=ExtractionOptions(http_first=False))
+    assert result.metadata["extraction_tier"] == "direct"
+
+
+async def test_page_absente_pas_relue_par_le_navigateur() -> None:
+    direct = FakeTier(ok(ARTICLE))
+    manager = make_manager(direct=direct, fetch=FakeFetch(status=404))
+    result = await manager.extract(ARTICLE)
+    assert not result.success and "404" in result.error
+    assert direct.calls == 0
+
+
+async def test_redirection_interne_au_palier_http_arrete_tout() -> None:
+    async def fetch(url: str, *, text_budget_s: float) -> FetchedPage:
+        raise UnsafeURLError("L'URL cible une ressource reseau interne")
+
+    direct = FakeTier(ok(ARTICLE))
+    manager = make_manager(direct=direct, fetch=fetch)
+    result = await manager.extract(ARTICLE)
+    assert not result.success and "interne" in result.error
+    assert direct.calls == 0
+
+
+async def test_palier_http_laisse_la_moitie_du_budget_au_navigateur() -> None:
+    fetch = FakeFetch()
+    await make_manager(fetch=fetch).extract(ARTICLE, options=ExtractionOptions(timeout=20))
+    assert fetch.text_budget_s == pytest.approx(10, abs=0.5)
+
+
+# --- extractions simultanees d'une meme URL ----------------------------------
+
+
+async def test_une_seule_extraction_en_vol_par_url() -> None:
+    fetch = FakeFetch(PAGE_HTML, delay=0.05)
+    manager = make_manager(fetch=fetch)
+    first, second = await asyncio.gather(manager.extract(ARTICLE), manager.extract(ARTICLE))
+    assert fetch.calls == 1
+    assert first.success and first.content == second.content
+    first.metadata["x"] = 1
+    assert "x" not in second.metadata
+
+
+async def test_annuler_un_appelant_ne_prive_pas_l_autre() -> None:
+    manager = make_manager(fetch=FakeFetch(PAGE_HTML, delay=0.05))
+    cancelled = asyncio.create_task(manager.extract(ARTICLE))
+    kept = asyncio.create_task(manager.extract(ARTICLE))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    cancelled.cancel()
+    assert (await kept).success
+    assert cancelled.cancelled() or cancelled.done()
+
+
+async def test_extraction_abandonnee_par_tous_annulee() -> None:
+    started, stopped = asyncio.Event(), asyncio.Event()
+
+    async def fetch(url: str, *, text_budget_s: float) -> FetchedPage:
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        finally:
+            stopped.set()
+
+    manager = make_manager(fetch=fetch)
+    task = asyncio.create_task(manager.extract(ARTICLE))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with asyncio.timeout(1):
+        await stopped.wait()
+
+
+async def test_cache_borne_en_caracteres() -> None:
+    manager = make_manager(direct=FakeTier(ok(ARTICLE, "x" * 400)), cache_max_chars=1000)
+    for i in range(5):
+        await manager.extract(f"https://example.com/p{i}")
+    assert len(manager._cache) == 2
+
+
+def test_gestionnaire_partage_par_tous_les_endpoints() -> None:
+    from app.agents.intelligent_orchestrator import IntelligentOrchestrator
+    from app.api.v1.endpoints import extract, research_quick
+    from app.manager import shared_manager
+
+    from tests.fakes import FakeLLM
+
+    assert extract.manager is shared_manager
+    assert research_quick.manager is shared_manager
+    assert IntelligentOrchestrator(FakeLLM()).extractor_manager is shared_manager

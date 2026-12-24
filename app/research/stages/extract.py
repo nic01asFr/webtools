@@ -45,6 +45,7 @@ async def section_extraction_phase(
         cfg = context.config
         options = ExtractionOptions(
             rss_tier_root_only=cfg.rss_tier_root_only,
+            http_first=cfg.extraction_http_first,
         )
 
         # Extraire chaque URL séquentiellement, en reutilisant le cache
