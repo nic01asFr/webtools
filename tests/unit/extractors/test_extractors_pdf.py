@@ -1,5 +1,6 @@
 """Extracteur PDF : echecs explicites, taille, troncature, redirections."""
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
@@ -121,15 +122,13 @@ async def test_analyse_arretee_par_le_budget_rend_le_texte_partiel(
 ) -> None:
     import time
 
-    import pdfplumber.page
+    original = pdf_extractor.clean_page_text
 
-    original = pdfplumber.page.Page.extract_text
-
-    def slow_extract_text(self, *args: Any, **kwargs: Any) -> str:  # type: ignore[no-untyped-def]
+    def slow_clean(text: str) -> str:
         time.sleep(0.25)
-        return original(self, *args, **kwargs)
+        return original(text)
 
-    monkeypatch.setattr(pdfplumber.page.Page, "extract_text", slow_extract_text)
+    monkeypatch.setattr(pdf_extractor, "clean_page_text", slow_clean)
     start = time.monotonic()
     res = await _run(_pdf_handler(make_pdf(12)), budget_s=1.5)
     elapsed = time.monotonic() - start
@@ -148,3 +147,45 @@ async def test_sans_budget_l_analyse_lit_tout() -> None:
     assert res is not None and res.success
     assert res.metadata["pages_extracted"] == 4
     assert "truncated_reason" not in res.metadata
+
+
+# --- texte rendu par PDFium ----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("brut", "attendu"),
+    [
+        ("l'infor\x02\r\nmation est la", "l'information est la"),
+        ("l'infor\ufffe\nmation", "l'information"),
+        # Entre des chiffres, le trait d'union compte : 12-15 n'est pas 1215.
+        ("les annees 2019\x02\r\n2020", "les annees 2019-2020"),
+        ("une ligne\r\nune autre", "une ligne\nune autre"),
+    ],
+)
+def test_cesures_et_fins_de_ligne_reconstituees(brut: str, attendu: str) -> None:
+    assert pdf_extractor.clean_page_text(brut) == attendu
+
+
+async def test_pdf_lu_par_pdfium() -> None:
+    res = await _run(_pdf_handler(make_pdf(1)))
+    assert res is not None and res.metadata["extraction_method"] == "pdf_direct_pdfium"
+
+
+async def test_repli_sur_pypdf_quand_pdfium_echoue(monkeypatch: pytest.MonkeyPatch) -> None:
+    import pypdfium2
+
+    def en_panne(*args: Any, **kwargs: Any) -> None:
+        raise pypdfium2.PdfiumError("document illisible")
+
+    monkeypatch.setattr(pypdfium2, "PdfDocument", en_panne)
+    res = await _run(_pdf_handler(make_pdf(2)))
+    assert res is not None and res.success
+    assert res.metadata["extraction_method"] == "pdf_direct_pypdf"
+    assert res.metadata["pages_extracted"] == 2
+
+
+async def test_analyses_simultanees_serialisees() -> None:
+    # PDFium n'accepte pas d'appels simultanes depuis plusieurs threads.
+    resultats = await asyncio.gather(*(_run(_pdf_handler(make_pdf(30))) for _ in range(8)))
+    assert all(r is not None and r.metadata["pages_extracted"] == 30 for r in resultats)
+    assert len({r.content for r in resultats}) == 1

@@ -10,7 +10,10 @@ correcte, et de loin la moins chere.
 
 import asyncio
 import logging
+import re
+import threading
 import time
+from collections.abc import Callable
 from io import BytesIO
 from typing import Any
 from urllib.parse import urlparse
@@ -45,6 +48,53 @@ def looks_like_pdf(url: str, content_type: str | None = None) -> bool:
         return True
     path = urlparse(url).path.lower()
     return path.endswith(".pdf")
+
+
+# PDFium n'est pas utilisable depuis plusieurs threads a la fois : un document
+# apres l'autre dans tout le processus (quelques dixiemes de seconde chacun).
+_pdfium_lock = threading.Lock()
+
+# Cesure de fin de ligne telle que PDFium la rend (U+0002, U+FFFE selon la version).
+_HYPHEN = re.compile("(.?)[\x02\ufffe]\\n?(.?)")
+
+
+def clean_page_text(text: str) -> str:
+    """Fins de ligne normalisees et mots coupes en fin de ligne reconstitues.
+
+    Entre deux chiffres le trait d'union est garde : "2019-2020" ne doit pas
+    devenir "20192020".
+    """
+
+    def join(match: re.Match[str]) -> str:
+        before, after = match.groups()
+        return f"{before}{'-' if before.isdigit() or after.isdigit() else ''}{after}"
+
+    return _HYPHEN.sub(join, text.replace("\r\n", "\n").replace("\r", "\n"))
+
+
+def _read_with_pdfium(data: bytes, expired: Callable[[], bool]) -> tuple[str, int, int]:
+    """Rend (texte, pages du document, pages lues). Appelant : tient _pdfium_lock."""
+    import pypdfium2
+
+    document = pypdfium2.PdfDocument(data)
+    try:
+        total = len(document)
+        parts: list[str] = []
+        for index in range(min(total, MAX_PAGES)):
+            if expired():
+                break
+            page = document[index]
+            try:
+                textpage = page.get_textpage()
+                try:
+                    parts.append(clean_page_text(textpage.get_text_bounded()))
+                finally:
+                    textpage.close()
+            finally:
+                page.close()
+        return "\n\n".join(p for p in parts if p.strip()), total, len(parts)
+    finally:
+        document.close()
 
 
 class _TooLarge(Exception):
@@ -236,24 +286,19 @@ class PdfExtractor:
         def expired() -> bool:
             return deadline is not None and time.monotonic() >= deadline
 
-        # pdfplumber d'abord (meilleure restitution de la mise en page,
-        # notamment les tableaux), pypdf en repli (plus tolerant aux PDF
-        # malformes).
+        # PDFium d'abord, pypdf en repli (plus tolerant aux PDF malformes).
+        # Mesure du 24/12/2026 sur 7 PDF des journaux de production, contre
+        # pdfplumber qu'il remplace : 2 a 23 fois plus rapide (120 pages : 0,4 s
+        # contre 9,8 s), 19 Mo contre 586, et les mots colles de l'un
+        # d'eux (2 333 mots lus contre 8 195) sont separes.
         try:
-            import pdfplumber
-            parts = []
-            with pdfplumber.open(BytesIO(data)) as pdf:
-                total = len(pdf.pages)
-                for page in pdf.pages[:MAX_PAGES]:
-                    if expired():
-                        break
-                    parts.append(page.extract_text() or "")
-            text = "\n\n".join(p for p in parts if p.strip())
+            with _pdfium_lock:
+                text, total, used = _read_with_pdfium(data, expired)
             # Echeance atteinte : pas de second passage par pypdf.
             if text.strip() or expired():
-                return text, "pdfplumber", total, len(parts)
+                return text, "pdfium", total, used
         except Exception as e:
-            logger.warning(f"pdfplumber a echoue, repli sur pypdf: {e}")
+            logger.warning(f"PDFium a echoue, repli sur pypdf: {e}")
 
         try:
             from pypdf import PdfReader
