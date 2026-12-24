@@ -203,7 +203,7 @@ def test_axis_of(catalogue: EngineCatalog) -> None:
 def test_cascade_respecte_l_ordre_de_preference_et_le_plafond(catalogue: EngineCatalog) -> None:
     sel = catalogue.cascade(per_axis=2)
     generaliste = [n for n in sel if catalogue.axis_of(n) == "generaliste"]
-    assert generaliste == ["wikipedia search", "duckduckgo"]
+    assert generaliste == ["wikipedia search", "brave"]
     academique = [n for n in sel if catalogue.axis_of(n) == "academique"]
     assert academique == ["google scholar", "semantic scholar"]
     technique = [n for n in sel if catalogue.axis_of(n) == "technique"]
@@ -271,3 +271,58 @@ def test_tous_les_moteurs_d_un_axe_en_echec_vide_l_axe(catalogue: EngineCatalog)
 def test_preferences_ne_contiennent_pas_de_doublons() -> None:
     for axe, noms in AXIS_PREFERENCE.items():
         assert len(noms) == len(set(noms)), axe
+
+
+# --- index web de l'axe generaliste ------------------------------------------
+
+WEB_CONFIG: dict[str, Any] = {
+    "engines": [
+        _engine(n, "general")
+        for n in ("wikipedia search", "wiby", "wikibooks", "yahoo", "naver", "seznam", "google", "bing")
+    ]
+    + [_engine("arxiv", "science")]
+}
+
+
+@pytest.fixture
+def web(horloge: Horloge) -> EngineCatalog:
+    cat = EngineCatalog(clock=horloge)
+    cat.ingest(WEB_CONFIG)
+    return cat
+
+
+def test_axe_generaliste_interroge_des_index_web(web: EngineCatalog) -> None:
+    sel = web.cascade(per_axis=3, axes=["generaliste"], web=3)
+    assert sel == ["wikipedia search", "yahoo", "naver", "seznam"]
+
+
+def test_index_web_en_panne_remplace_par_le_suivant(web: EngineCatalog) -> None:
+    web.mark_failure("seznam", "suspendu")
+    sel = web.cascade(per_axis=3, axes=["generaliste"], web=3)
+    assert sel == ["wikipedia search", "yahoo", "naver", "google"]
+
+
+def test_bing_jamais_choisi(web: EngineCatalog) -> None:
+    for name in ("yahoo", "naver", "seznam", "google"):
+        web.mark_failure(name)
+    assert "bing" not in web.cascade(per_axis=3, axes=["generaliste"], web=3)
+
+
+def test_sans_index_web_disponible_l_axe_reste_servi(web: EngineCatalog) -> None:
+    for name in ("yahoo", "naver", "seznam", "google"):
+        web.mark_failure(name)
+    sel = web.cascade(per_axis=3, axes=["generaliste"], web=3)
+    assert sel == ["wikipedia search", "wiby", "wikibooks"]
+
+
+def test_index_web_ne_touche_pas_les_autres_axes(web: EngineCatalog) -> None:
+    assert web.cascade(per_axis=3, axes=["academique"], web=3) == ["arxiv"]
+
+
+def test_index_web_occupe_laisse_la_place_aux_libres(web: EngineCatalog) -> None:
+    """Un moteur a 8 s d'attente ne retarde pas une recherche servie par d'autres."""
+    waits = {"yahoo": 7.0}
+    sel = web.cascade(per_axis=3, axes=["generaliste"], web=2, wait=lambda n: waits.get(n, 0.0))
+    assert sel == ["wikipedia search", "naver", "seznam"]
+    sel = web.cascade(per_axis=3, axes=["generaliste"], web=3, wait=lambda n: waits.get(n, 0.0))
+    assert "yahoo" not in sel

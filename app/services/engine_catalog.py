@@ -73,43 +73,44 @@ DEFAULT_AXIS = "generaliste"
 # et "stackoverflow", ce qui aurait annule le benefice de la cascade.
 # Les moteurs absents de cette table passent apres ceux qui y figurent.
 AXIS_PREFERENCE: Dict[str, List[str]] = {
-    # "wikipedia search" en TETE : c'est la seule source generaliste a API
-    # publique, sans cle, sans quota et jamais suspendue. Tous les autres
-    # moteurs de cet axe sont scrapes par SearXNG faute d'API gratuite, et
-    # se suspendent regulierement (jusqu'a 6 simultanement observes, ce qui
-    # vidait entierement l'axe et faisait echouer des taches completes).
-    # A ne pas confondre avec "wikipedia" (lookup par titre exact, concu
-    # pour l'infobox de l'interface web - rend 0 resultat sur une requete
-    # qui n'est pas un titre d'article).
-    # Axe generaliste elargi de 3 a ~13 moteurs.
-    #
-    # Il ne comptait que google/duckduckgo/brave/startpage — tous scrapes par
-    # SearXNG faute d'API gratuite, donc tous sujets a suspension. Quand ils
-    # tombaient ENSEMBLE (observe : 5 simultanement), l'axe se vidait et des
-    # taches echouaient completement : trois rapports du run v8 sont passes
-    # de ~2 900 a ~1 500 mots, faisant chuter le score global de 0.3697 a
-    # 0.3049 — une regression imputable a la collecte, pas au code.
-    #
-    # Ordre : d'abord les sources a API publique (jamais suspendues), puis
-    # les index alternatifs valides par test (3 requetes de domaines
-    # differents chacun, aucun n'a flanche), enfin les grands moteurs
-    # scrapes en dernier recours.
-    #   searchzee 225 | startpagina 219 | swisscows 207 | neosearch 206
-    #   resulthunter 59 | naver 45 | seznam 30 | yacy 30
-    # mojeek exclu : 0 resultat sur tous les tests.
+    # "wikipedia search" en TETE : seule source generaliste a API publique,
+    # sans cle, sans quota et jamais suspendue. A ne pas confondre avec
+    # "wikipedia" (acces par titre exact : 0 resultat sur une requete qui n'est
+    # pas un titre d'article). Les index du web de l'axe sont dans WEB_INDEXES ;
+    # la suite de cette liste ne sert que s'ils sont tous indisponibles.
     "generaliste": ["wikipedia search", "wiby", "wikibooks",
-                    "swisscows", "neosearch", "searchzee", "startpagina",
-                    "resulthunter", "seznam", "yacy", "naver",
-                    "google cse", "duckduckgo", "brave", "startpage",
                     "wikiversity", "wikisource"],
     "academique": ["google scholar", "semantic scholar", "pubmed", "arxiv",
                    "crossref", "openairepublications", "openairedatasets"],
-    "actualite": ["google news", "reuters", "bing news", "duckduckgo news",
+    # Mesure du 24/12/2026 : duckduckgo news et bing news repondent, google
+    # news, reuters, startpage news et brave.news sont refuses ou en erreur.
+    "actualite": ["duckduckgo news", "bing news", "google news", "reuters",
                   "brave.news", "yahoo news", "startpage news"],
     "technique": ["github", "stackoverflow", "pypi", "docker hub",
                   "askubuntu", "superuser", "arch linux wiki", "gentoo"],
     "encyclopedique": ["wikipedia", "wikidata", "wikibooks", "wikinews"],
 }
+
+# Index du web entier, interroges EN PLUS de l'encyclopedie sur l'axe
+# generaliste. L'ordre precedent placait wikipedia search, wiby et wikibooks en
+# tete ; aucun ne tombant en panne, la cascade (3 moteurs par axe) ne
+# descendait jamais jusqu'a un index du web.
+#
+# Mesures du 24/12/2026 depuis le service en production :
+# - les trois moteurs precedents : zero resultat pour 8 requetes reelles sur 14 ;
+# - part des termes de la requete retrouves dans titre et extrait : yahoo,
+#   abcnyheter et s1search 0,55 a 0,75, naver 0,3 a 0,75, seznam 0,1 a 0,45 ;
+# - google, brave, duckduckgo, startpage, qwant et google cse : refus d'acces
+#   ce jour-la, gardes en dernier recours car leur etat change.
+# bing n'y figure pas : a un client automatique il repond sur un seul mot de la
+# requete (recettes, sushis, sites pour adultes), sans rien signaler.
+WEB_INDEXES: List[str] = [
+    "yahoo", "abcnyheter", "s1search", "naver", "seznam",
+    "google", "brave", "duckduckgo", "startpage", "google cse", "qwant",
+]
+ENCYCLOPEDIA = "wikipedia search"
+# Ecart d'attente au-dela duquel un index occupe cede sa place a un index libre.
+WEB_WAIT_TOLERANCE_S = 4.0
 
 # Duree pendant laquelle un moteur en echec est ecarte avant reessai. Sans
 # rehabilitation, un incident passager l'eliminerait definitivement et le
@@ -252,7 +253,8 @@ class EngineCatalog:
         if key:
             self._failures.pop(key, None)
 
-    def _is_available(self, name: str) -> bool:
+    def is_available(self, name: str) -> bool:
+        """Faux pendant FAILURE_COOLDOWN_SECONDS apres un echec signale."""
         ts = self._failures.get(name)
         if ts is None:
             return True
@@ -273,7 +275,24 @@ class EngineCatalog:
                 return CATEGORY_TO_AXIS[cat]
         return DEFAULT_AXIS
 
-    def cascade(self, per_axis: int = 3, axes: Optional[List[str]] = None) -> List[str]:
+    def _web_selection(self, count: int, wait: Callable[[str], float]) -> List[str]:
+        """Index du web disponibles, les moins occupes d'abord servis."""
+        by_name = {n.lower(): n for n in self._engines}
+        usable = [by_name[n] for n in WEB_INDEXES
+                  if n in by_name and self.is_available(by_name[n])]
+        if not usable:
+            return []
+        waits = {n: wait(n) for n in usable}
+        limit = min(waits.values()) + WEB_WAIT_TOLERANCE_S
+        return [n for n in usable if waits[n] <= limit][:count]
+
+    def cascade(
+        self,
+        per_axis: int = 3,
+        axes: Optional[List[str]] = None,
+        web: int = 0,
+        wait: Callable[[str], float] = lambda _name: 0.0,
+    ) -> List[str]:
         """
         Selection par defaut : les `per_axis` meilleurs moteurs DISPONIBLES
         de chaque axe.
@@ -283,6 +302,11 @@ class EngineCatalog:
         de la categorie. La cascade absorbe aussi les suspensions - si le
         premier choix d'un axe est indisponible, le suivant prend sa place,
         la ou une liste figee se serait videe.
+
+        `web` : nombre d'index du web interroges sur l'axe generaliste, en
+        plus de l'encyclopedie (0 : ordre de preference seul). `wait` rend
+        l'attente d'un moteur avant son prochain creneau : un index occupe
+        cede sa place a un index libre.
         """
         if not self._loaded:
             return []
@@ -300,8 +324,12 @@ class EngineCatalog:
                 low = n.lower()
                 return (pref.index(low) if low in pref else len(pref), low)
             ordered = sorted(names, key=rank)
-            kept = [n for n in ordered if self._is_available(n)][:per_axis]
-            selected.extend(kept)
+            usable = [n for n in ordered if self.is_available(n)]
+            indexes = self._web_selection(web, wait) if web > 0 and axis == DEFAULT_AXIS else []
+            if indexes:
+                selected.extend([n for n in usable if n.lower() == ENCYCLOPEDIA] + indexes)
+            else:
+                selected.extend(usable[:per_axis])
 
         return selected
 

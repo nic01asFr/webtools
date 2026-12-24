@@ -10,7 +10,7 @@
   abouti sur aucune des 9 pages où il a été lancé.
 - **`/api/v1/extract`**. Champs retirés et désormais refusés (422) :
   `extraction_type`, `options.use_agent`, `options.single_llm_pass_enabled`,
-  `options.headless`, `options.enable_ocr`. Elles ne servaient
+  `options.headless`, `options.enable_ocr`. Ils ne servaient
   qu'à l'agent et à la réécriture d'une page par le LLM ; `enable_ocr` n'était
   lue nulle part. `metadata.llm_disponible` disparaît.
 - **`prompt` a maintenant un effet** : un appel LLM applique la consigne au
@@ -33,6 +33,33 @@
 - `/research/quick` : pages extraites en parallèle, source en échec remplacée
   par le résultat suivant, page trop lente écartée et signalée
   (`delai_depasse`), réponse ou erreur 504 avant les 120 s du client MCP.
+
+### Recherche web
+
+- **L'axe généraliste interroge de vrais index du web.** Il se limitait à
+  Wikipédia, wiby et wikibooks : zéro résultat pour 8 requêtes réelles sur 14.
+  Il interroge maintenant Wikipédia et trois index (`cascade_web_engines`) parmi
+  yahoo, abcnyheter, s1search, naver et seznam : 16 à 35 résultats en 1 s,
+  sources officielles en tête. Vingt recherches de suite sans suspension.
+- **bing coupé** : à un client automatique, il répond sur un seul mot de la
+  requête (recettes, sites pour adultes), sans signaler d'erreur.
+- **naver corrigé** : le moteur amont rendait la page d'accueil du site au lieu
+  de la page trouvée (65 résultats sur 161).
+- Sept moteurs en échec permanent retirés de `docker/searxng/settings.yml`, dont
+  un ajoutait 5 s à chaque recherche large.
+- **`/search`, `/research/quick` et l'exploration choisissent leurs moteurs comme
+  la recherche approfondie**, au lieu de les solliciter tous à chaque appel. Un
+  moteur en panne est remplacé dans la même recherche, plus seulement à la suivante.
+- Adresses sans hôte écartées ; cache de recherche borné à 256 entrées.
+
+### Recherche approfondie
+
+- **Une page en échec est remplacée** par le résultat suivant de la recherche.
+  Le principe était écrit, mais la recherche ne transmettait aucun résultat de
+  plus que le nombre de pages voulu.
+- Pages d'une section lues ensemble (`extraction_parallel_pages`, 4), passages
+  toujours rendus dans l'ordre des résultats. Recherches de complément des
+  sections menées ensemble.
 
 ### Rapidité et mémoire
 

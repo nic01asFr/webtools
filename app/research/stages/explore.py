@@ -6,6 +6,8 @@ from typing import Any, Dict, List, Optional
 from app.research.context import ExecutionContext
 from app.research.pipeline_config import PipelineConfig
 from app.research.stages.services import StageServices
+from app.services.engine_catalog import DEFAULT_AXIS
+from app.services.search_service import search_descending
 from app.research.stages.queries import (
     build_search_query,
     cascade_engines,
@@ -39,14 +41,13 @@ async def exploratory_phase(
     cfg = ctx.config if ctx is not None else svc.config
     max_results = cfg.exploration_max_results  # Restreint pour exploration rapide
     search_query = query
-    engines_param: Optional[str] = cfg.exploration_engines
+    axis: Optional[str] = DEFAULT_AXIS
+    imposed = [e.strip() for e in cfg.exploration_engines.split(",") if e.strip()]
     if cfg.exploration_uses_plan_query:
         # La consigne entiere n'est pas une requete : meme reduction que
-        # pour les sections, et moteurs de la cascade plutot que les deux
-        # moteurs scrapes les plus fragiles.
+        # pour les sections, et moteurs de tous les axes.
         search_query = build_search_query(svc, query=query, section_name="")
-        _engines = await cascade_engines(svc, search_query, ctx=ctx)
-        engines_param = ",".join(_engines) if _engines else None
+        axis, imposed = None, []
     language = "all"
     if cfg.search_language_from_query:
         if ctx is not None:
@@ -55,12 +56,16 @@ async def exploratory_phase(
             language = context.get("search_language", "all")
 
     try:
-        search_results = await svc.search_client.search(
-            query=search_query,
+        async def _engines() -> List[str]:
+            return imposed or await cascade_engines(svc, search_query, axis=axis, ctx=ctx)
+
+        search_results = await search_descending(
+            svc.search_client,
+            search_query,
+            await _engines(),
+            _engines,
             max_results=search_pool_size(svc, max_results, ctx),
             language=language,
-            categories="general",
-            engines=engines_param,
         )
 
         urls_found = []

@@ -122,11 +122,12 @@ async def test_filtre_de_domaines_avant_la_troncature() -> None:
     assert [s["url"] for s in data["sources"]] == [r.url for r in good]
 
 
-async def test_sans_contrainte_la_demande_reste_inchangee() -> None:
+async def test_la_demande_depasse_les_places_a_pourvoir() -> None:
+    """Le filtre de pertinence et les pages en echec en retirent ensuite."""
     orch, search, _pages = make_orch()
     ctx = ExecutionContext("q", config=orch.config)
     await section_research_phase(orch.services(), "q", "S", SECTION, {}, ctx)
-    assert search.queries[0].max_results == 5
+    assert search.queries[0].max_results == 15
 
 
 # --- Cascade de moteurs (C32) ------------------------------------------------
@@ -255,7 +256,16 @@ async def test_requete_d_exploration(flag: bool, cat: EngineCatalog) -> None:
         assert call.engines == ",".join(cat.cascade(per_axis=3))
     else:
         assert call.query == LONG_QUERY
-        assert call.engines == "google,duckduckgo"
+        # Sans moteurs imposes : axe generaliste, pas tous les moteurs actifs.
+        assert call.engines == ",".join(cat.cascade(per_axis=3, axes=["generaliste"]))
+        assert call.categories is None
+
+
+async def test_moteurs_d_exploration_imposes(cat: EngineCatalog) -> None:
+    orch, search, _pages = make_orch(PipelineConfig(exploration_engines="wiby"))
+    ctx = ExecutionContext(LONG_QUERY, config=orch.config)
+    await orch._exploratory_phase(LONG_QUERY, {}, ctx=ctx)
+    assert search.queries[0].engines == "wiby"
 
 
 # --- targeted_search_skip_structured (C36, C79) ------------------------------

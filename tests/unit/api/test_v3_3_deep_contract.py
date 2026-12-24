@@ -190,13 +190,13 @@ async def test_max_sources_per_section(monkeypatch: pytest.MonkeyPatch) -> None:
     default = Harness(monkeypatch, nominal())
     body_default = (await default.post({"topic": QUERY})).json()
     assert len(overview_urls(default)) == 2
-    assert overview_caps(default) == [5]
+    assert overview_caps(default) == [15]
     assert body_default["diagnostics"]["config"]["max_sources_per_section"] is None
 
     limited = Harness(monkeypatch, nominal())
     body = (await limited.post({"topic": QUERY, "max_sources_per_section": 1})).json()
     assert len(overview_urls(limited)) == 1
-    assert overview_caps(limited) == [1]
+    assert overview_caps(limited) == [3]
     assert body["diagnostics"]["config"]["max_sources_per_section"] == 1
     assert limited.factory_calls[0][0].max_sources_per_section == 1
 

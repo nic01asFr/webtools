@@ -1,7 +1,7 @@
 """Requetes de recherche, moteurs et contraintes de domaines (communs a l'exploration et a la recherche par section)."""
 
 import logging
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from app.research.context import ExecutionContext
 from app.research.pipeline_config import PipelineConfig
@@ -19,13 +19,14 @@ def search_pool_size(
 ) -> int:
     """Nombre de resultats a demander au moteur pour en garder `wanted`.
 
-    Avec des contraintes de domaines, le filtre s'applique APRES la
-    recherche : demander exactement `wanted` resultats laisserait des
-    domaines exclus occuper les places avant le filtre (C35).
+    Contraintes de domaines (C35) et filtre de pertinence (C96) s'appliquent
+    APRES la recherche, et une page en echec est remplacee par le resultat
+    suivant : demander exactement `wanted` resultats laissait des places
+    vides. Le moteur rend une page entiere de toute facon, en demander plus ne
+    coute aucune requete.
     """
-    if ctx is not None and (ctx.domains_whitelist or ctx.domains_exclusions):
-        return wanted * svc.config.search_pool_multiplier
-    return wanted
+    cfg = ctx.config if ctx is not None else svc.config
+    return wanted * cfg.search_pool_multiplier
 
 
 async def cascade_engines(
@@ -44,7 +45,14 @@ async def cascade_engines(
     """
     from app.services.engine_catalog import engine_catalog
 
+    from app.services.search_service import SearXNGClient
+
     cfg = ctx.config if ctx is not None else svc.config
+    choice: Dict[str, Any] = {
+        "per_axis": cfg.cascade_engines_per_axis,
+        "web": cfg.cascade_web_engines,
+        "wait": SearXNGClient.engine_wait,
+    }
     if not engine_catalog.available:
         await engine_catalog.ensure_loaded()
     if not engine_catalog.available:
@@ -57,16 +65,14 @@ async def cascade_engines(
     # "projections demographiques" interroge l'axe academique, une
     # section "reactions du marche" l'axe actualite.
     if axis:
-        selected_engines = engine_catalog.cascade(
-            per_axis=cfg.cascade_engines_per_axis, axes=[axis]
-        )
+        selected_engines = engine_catalog.cascade(axes=[axis], **choice)
         if selected_engines:
             logger.info(f"       🎯 axe '{axis}' → {len(selected_engines)} moteur(s)")
 
     # Repli elargi : si l'axe demande ne rend aucun moteur DISPONIBLE, on
     # elargit plutot que de laisser la section sans source.
     if not selected_engines:
-        selected_engines = engine_catalog.cascade(per_axis=cfg.cascade_engines_per_axis)
+        selected_engines = engine_catalog.cascade(**choice)
         if axis:
             logger.info(f"       ↪ axe '{axis}' indisponible, cascade complète")
 

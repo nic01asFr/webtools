@@ -79,14 +79,14 @@ périmé ou si un champ manque.
 |---|---|---|---|---|
 | `max_sources_per_section` | int \| None | `None` | `WEBTOOLS_PIPELINE_MAX_SOURCES_PER_SECTION` | Plafond de sources par section, pour la recherche et pour l'extraction (C20). None : plafond selon la profondeur de la section (3, 5 ou 8) et 5 pages extraites au plus. |
 
-### Budgets et seuils : 118 champs
+### Budgets et seuils : 120 champs
 
 #### Étape exploration
 
 | Nom | Type | Défaut | Variable d'environnement | Effet |
 |---|---|---|---|---|
 | `exploration_max_results` | int | `8` | `WEBTOOLS_PIPELINE_EXPLORATION_MAX_RESULTS` | resultats demandes a l'exploration initiale |
-| `exploration_engines` | str | `"google,duckduckgo"` | `WEBTOOLS_PIPELINE_EXPLORATION_ENGINES` | moteurs de l'exploration sans requete de plan |
+| `exploration_engines` | str | `""` | `WEBTOOLS_PIPELINE_EXPLORATION_ENGINES` | moteurs imposes a l'exploration ; vide : axe generaliste de la cascade |
 | `exploration_snippet_chars` | int | `200` | `WEBTOOLS_PIPELINE_EXPLORATION_SNIPPET_CHARS` | longueur de l'extrait gardee par resultat d'exploration |
 | `exploration_rich_min_sources` | int | `6` | `WEBTOOLS_PIPELINE_EXPLORATION_RICH_MIN_SOURCES` | sources trouvees a partir desquelles le champ est "rich" |
 | `exploration_moderate_min_sources` | int | `3` | `WEBTOOLS_PIPELINE_EXPLORATION_MODERATE_MIN_SOURCES` | sources trouvees a partir desquelles le champ est "moderate" |
@@ -126,9 +126,10 @@ périmé ou si un champ manque.
 | `search_sources_light` | int | `3` | `WEBTOOLS_PIPELINE_SEARCH_SOURCES_LIGHT` | sources par section de profondeur "light" |
 | `search_sources_moderate` | int | `5` | `WEBTOOLS_PIPELINE_SEARCH_SOURCES_MODERATE` | sources par section de profondeur "moderate" (et profondeur inconnue) |
 | `search_sources_deep` | int | `8` | `WEBTOOLS_PIPELINE_SEARCH_SOURCES_DEEP` | sources par section de profondeur "deep" |
-| `search_pool_multiplier` | int | `3` | `WEBTOOLS_PIPELINE_SEARCH_POOL_MULTIPLIER` | facteur de resultats demandes quand des contraintes de domaines filtrent apres coup |
+| `search_pool_multiplier` | int | `3` | `WEBTOOLS_PIPELINE_SEARCH_POOL_MULTIPLIER` | facteur de resultats demandes : le filtre de pertinence, les contraintes de domaines et les pages en echec en retirent |
 | `search_snippet_chars` | int | `300` | `WEBTOOLS_PIPELINE_SEARCH_SNIPPET_CHARS` | longueur de l'extrait gardee par resultat de section |
 | `cascade_engines_per_axis` | int | `3` | `WEBTOOLS_PIPELINE_CASCADE_ENGINES_PER_AXIS` | moteurs retenus par axe dans la cascade |
+| `cascade_web_engines` | int | `3` | `WEBTOOLS_PIPELINE_CASCADE_WEB_ENGINES` | index du web interroges sur l'axe generaliste, en plus de Wikipedia ; 0 : ordre de preference seul |
 | `search_fallback_query_words` | int | `6` | `WEBTOOLS_PIPELINE_SEARCH_FALLBACK_QUERY_WORDS` | mots gardes par la requete raccourcie du dernier repli |
 | `complement_default_sources_per_section` | int | `2` | `WEBTOOLS_PIPELINE_COMPLEMENT_DEFAULT_SOURCES_PER_SECTION` | seuil de sources par section si le plan n'en donne pas |
 | `complement_depth_light_delta` | int | `-1` | `WEBTOOLS_PIPELINE_COMPLEMENT_DEPTH_LIGHT_DELTA` | ajustement du seuil de sources pour une section "light" |
@@ -147,6 +148,7 @@ périmé ou si un champ manque.
 
 | Nom | Type | Défaut | Variable d'environnement | Effet |
 |---|---|---|---|---|
+| `extraction_parallel_pages` | int | `4` | `WEBTOOLS_PIPELINE_EXTRACTION_PARALLEL_PAGES` | pages d'une section lues en meme temps ; 1 : une par une |
 | `extraction_url_cap_default` | int | `5` | `WEBTOOLS_PIPELINE_EXTRACTION_URL_CAP_DEFAULT` | pages extraites par section sans plafond ni suivi de profondeur |
 | `step_preview_chars` | int | `100` | `WEBTOOLS_PIPELINE_STEP_PREVIEW_CHARS` | longueur des apercus d'entree et de sortie des etapes tracees |
 
@@ -244,7 +246,7 @@ périmé ou si un champ manque.
 | `enrichment_regenerate_temperature` | float | `0.1` | `WEBTOOLS_PIPELINE_ENRICHMENT_REGENERATE_TEMPERATURE` | temperature de la regeneration de section (v1 et v2) |
 | `deadline_cancel_grace_seconds` | float | `15.0` | `WEBTOOLS_PIPELINE_DEADLINE_CANCEL_GRACE_SECONDS` | attente maximale du nettoyage du pipeline annule avant le rapport partiel |
 
-Total : 146 champs, soit tous ceux de `PipelineConfig`.
+Total : 148 champs, soit tous ceux de `PipelineConfig`.
 
 <!-- FIN-GENERE -->
 

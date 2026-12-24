@@ -3,7 +3,7 @@
 import logging
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from app.api.models import ExtractionOptions
+from app.api.models import ExtractionOptions, WebResult
 from app.research.context import ExecutionContext
 from app.research.stages.services import StageServices
 from app.research.stages.queries import (
@@ -14,6 +14,9 @@ from app.research.stages.queries import (
     section_search_queries,
     targeted_search_query,
 )
+from app.services.search_service import search_descending
+from app.utils import chunking
+from app.utils.ranked_fetch import fetch_ranked
 
 logger = logging.getLogger(__name__)
 
@@ -64,12 +67,13 @@ async def targeted_search_with_cause(
     cfg = ctx.config
     try:
         # Meme cascade de moteurs que la recherche de section.
-        _engines = await cascade_engines(svc, search_query, ctx=ctx)
-        results = await svc.search_client.search(
+        results = await search_descending(
+            svc.search_client,
             search_query,
+            await cascade_engines(svc, search_query, ctx=ctx),
+            lambda: cascade_engines(svc, search_query, ctx=ctx),
             max_results=search_pool_size(svc, cfg.targeted_search_pool_size, ctx),
             language=ctx.search_language if cfg.search_language_from_query else "all",
-            engines=",".join(_engines) if _engines else None,
         )
 
         # Meme filtrage que la recherche de section : sans cela, le
@@ -93,65 +97,69 @@ async def targeted_search_with_cause(
             )
             return None, cause
 
-        # Extraire les 2 premiers résultats les plus pertinents
-        urls_to_extract = [r.url for r in results[: cfg.targeted_search_max_urls]]
+        # Premiers resultats lus ensemble ; un echec laisse sa place au suivant.
+        wanted = cfg.targeted_search_max_urls
+        candidates = [r.url for r in results[: 2 * wanted]]
+        options = ExtractionOptions(
+            timeout=cfg.targeted_extract_timeout,
+            rss_tier_root_only=cfg.rss_tier_root_only,
+            http_first=cfg.extraction_http_first,
+        )
+        pages: Dict[int, WebResult] = {}
 
-        extracted_data = []
-        for url in urls_to_extract:
+        async def _read(url: str) -> WebResult:
             try:
-                extract_result = await svc.extractor_manager.extract(
-                    url=url,
-                    options=ExtractionOptions(
-                        timeout=cfg.targeted_extract_timeout,
-                        rss_tier_root_only=cfg.rss_tier_root_only,
-                        http_first=cfg.extraction_http_first,
-                    ),
-                )
-
-                if extract_result.success and extract_result.content:
-                    # Extraction données structurées (enrichissement ciblé) :
-                    # son resultat ne sert qu'a un bonus de score.
-                    structured = None
-                    if not cfg.targeted_search_skip_structured:
-                        structured = await svc.data_extractor.extract_structured_data(
-                            content=extract_result.content[: cfg.targeted_structured_input_chars],
-                            source_url=url,
-                            topic_context=f"{query} - {section_title}",
-                        )
-
-                    # Meme decoupage qu'a l'extraction de section : cette
-                    # recherche ciblee est declenchee quand une section
-                    # MANQUE de sources — c'est precisement le moment ou
-                    # tronquer a 2 000 caracteres est le plus dommageable.
-                    from app.utils.chunking import document_to_chunk_items
-
-                    _items = document_to_chunk_items(
-                        source=url,
-                        title=extract_result.title or "",
-                        content=extract_result.content,
-                        v2=cfg.chunking_v2,
-                    )
-                    for _it in _items:
-                        _it["url"] = url  # ce chemin attend "url", pas "source"
-                        if structured is not None:
-                            _it["structured_data"] = structured.to_dict()
-                    extracted_data.extend(_items)
-                    # Ajouter aux sources découvertes (avec déduplication)
-                    if url not in ctx.discovered_sources:
-                        ctx.discovered_sources.append(url)
-                else:
-                    ctx.diagnostics.note(
-                        "collecte.extraction_url_echec",
-                        section=section_title,
-                        url=url,
-                        error=extract_result.error or "contenu vide",
-                    )
-            except Exception as e:
+                return await svc.extractor_manager.extract(url=url, options=options)
+            except Exception as e:  # noqa: BLE001 - une page en panne n'arrete pas les autres
                 logger.warning(f"    ⚠️ Échec extraction {url}: {e}")
+                return WebResult.from_error(url=url, error_message=str(e))
+
+        await fetch_ranked(
+            candidates,
+            _read,
+            lambda page: bool(page.success and page.content),
+            pages,
+            wanted=wanted,
+            parallel=cfg.extraction_parallel_pages,
+        )
+
+        extracted_data: List[Dict[str, Any]] = []
+        for rank in sorted(pages):
+            url, page = candidates[rank], pages[rank]
+            if not (page.success and page.content):
                 ctx.diagnostics.note(
-                    "collecte.recherche_ciblee_extraction_echec", url=url, error=str(e)
+                    "collecte.extraction_url_echec",
+                    section=section_title,
+                    url=url,
+                    error=page.error or "contenu vide",
                 )
                 continue
+            # Extraction données structurées (enrichissement ciblé) : son
+            # resultat ne sert qu'a un bonus de score, un echec ne coute rien.
+            structured = None
+            if not cfg.targeted_search_skip_structured:
+                try:
+                    structured = await svc.data_extractor.extract_structured_data(
+                        content=page.content[: cfg.targeted_structured_input_chars],
+                        source_url=url,
+                        topic_context=f"{query} - {section_title}",
+                    )
+                except Exception as e:  # noqa: BLE001 - la page reste utilisable
+                    ctx.diagnostics.note(
+                        "collecte.recherche_ciblee_extraction_echec", url=url, error=str(e)
+                    )
+            # Meme decoupage qu'a l'extraction de section : une section qui
+            # MANQUE de sources est celle ou tronquer coute le plus.
+            items = chunking.document_to_chunk_items(
+                source=url, title=page.title or "", content=page.content, v2=cfg.chunking_v2
+            )
+            for item in items:
+                item["url"] = url  # ce chemin attend "url", pas "source"
+                if structured is not None:
+                    item["structured_data"] = structured.to_dict()
+            extracted_data.extend(items)
+            if url not in ctx.discovered_sources:
+                ctx.discovered_sources.append(url)
 
         cause = None if extracted_data else "aucune page extraite"
         return {"query": search_query, "sources": extracted_data, "missing": missing}, cause
@@ -221,11 +229,18 @@ async def section_research_phase(
     language = context.search_language if context.config.search_language_from_query else "all"
     axis = section_config.get("source_axis")
 
-    async def _gated(q: str, pool: int, engines_param: Optional[str]) -> List[Any]:
+    async def _gated(
+        q: str, pool: int, engines: List[str], engines_axis: Optional[str]
+    ) -> List[Any]:
         """Recherche, resultats sans rapport avec la requete ecartes (C96).
         Une liste videe par le filtre declenche les replis ci-dessous."""
-        found = await svc.search_client.search(
-            query=q, max_results=pool, language=language, engines=engines_param
+        found = await search_descending(
+            svc.search_client,
+            q,
+            engines,
+            lambda: cascade_engines(svc, q, axis=engines_axis, ctx=context),
+            max_results=pool,
+            language=language,
         )
         if not context.config.search_relevance_gate:
             return list(found or [])
@@ -241,9 +256,8 @@ async def section_research_phase(
 
     async def _search_one(q: str) -> List[Any]:
         engines = await cascade_engines(svc, q, axis=axis, ctx=context)
-        engines_param = ",".join(engines) if engines else None
         pool = search_pool_size(svc, max_sources, context)
-        found = await _gated(q, pool, engines_param)
+        found = await _gated(q, pool, engines, axis)
 
         # Repli si un operateur de recherche n'a rien donne.
         #
@@ -262,7 +276,7 @@ async def section_research_phase(
                 context.diagnostics.note(
                     "collecte.repli_sans_operateur", section=section_name, query=q
                 )
-                found = await _gated(_plain, pool, engines_param)
+                found = await _gated(_plain, pool, engines, axis)
 
         # Repli si la requete ne rend toujours rien : d'abord la cascade
         # complete (tous les axes), puis la requete raccourcie a ses premiers
@@ -270,13 +284,12 @@ async def section_research_phase(
         # doivent pas laisser la section sans source (voir PipelineConfig).
         if not found and context.config.search_zero_result_fallback:
             wide = await cascade_engines(svc, q, axis=None, ctx=context)
-            wide_param = ",".join(wide) if wide else None
-            if engines_param is not None and wide_param != engines_param:
+            if engines and wide != engines:
                 logger.info(f"       ↪ aucun résultat sur l'axe '{axis}', cascade complète")
                 context.diagnostics.note(
                     "collecte.repli_cascade_complete", section=section_name, query=q, axe=axis
                 )
-                found = await _gated(q, pool, wide_param)
+                found = await _gated(q, pool, wide, None)
             if not found:
                 short = shorten_query(q, context.config.search_fallback_query_words)
                 if short and short != q:
@@ -284,7 +297,7 @@ async def section_research_phase(
                     context.diagnostics.note(
                         "collecte.repli_requete_courte", section=section_name, query=q, courte=short
                     )
-                    found = await _gated(short, pool, wide_param)
+                    found = await _gated(short, pool, wide, None)
         return list(found or [])
 
     try:
@@ -318,6 +331,7 @@ async def section_research_phase(
                     search_results.append(results[rank])
 
         sources = []
+        reserve: List[Dict[str, Any]] = []
         if search_results:
             sources = [
                 {
@@ -337,7 +351,9 @@ async def section_research_phase(
 
             # Le filtre de domaines precede la troncature : sinon des
             # resultats exclus occupent les places demandees (C35).
-            sources = filter_by_constraints(sources, context)[:max_sources]
+            # La suite sert de reserve aux pages en echec (stages/extract).
+            kept = filter_by_constraints(sources, context)
+            sources, reserve = kept[:max_sources], kept[max_sources : 2 * max_sources]
 
             # Tracker la recherche
             context.add_step(
@@ -350,7 +366,7 @@ async def section_research_phase(
         else:
             context.add_step("searxng", f"search_for_{section_name}", search_query, None, False)
 
-        return {"sources": sources, "query_used": search_query}
+        return {"sources": sources, "reserve": reserve, "query_used": search_query}
 
     except Exception as e:
         logger.error(f"       ❌ Erreur recherche section: {e}")
@@ -358,4 +374,4 @@ async def section_research_phase(
             "collecte.recherche_section_echec", section=section_name, error=str(e)
         )
         context.add_step("searxng", f"search_for_{section_name}", search_query, str(e), False)
-        return {"sources": [], "query_used": search_query}
+        return {"sources": [], "reserve": [], "query_used": search_query}

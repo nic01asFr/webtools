@@ -78,11 +78,11 @@ rend le rapport des sections déjà rédigées (section 9).
 ### 3.1 Exploration (`stages/explore.py`)
 
 Une recherche restreinte (`exploration_max_results`, 8 par défaut) sur les
-moteurs `exploration_engines`. Elle rend les sources trouvées, une
+moteurs de l'axe généraliste (3.4), ou sur ceux de `exploration_engines`. Elle rend les sources trouvées, une
 évaluation du champ (`rich` à partir de 6 sources, `moderate` à partir de 3,
 sinon `limited`), des sous-thèmes tirés des extraits et un aperçu. Avec le
 drapeau `exploration_uses_plan_query`, la requête est réduite et les moteurs
-viennent de la cascade (3.4). Un échec est noté (`collecte.exploration_echec`)
+viennent de tous les axes. Un échec est noté (`collecte.exploration_echec`)
 et le pipeline continue avec une exploration vide (champ `unknown`).
 
 ### 3.2 Sources requises (`stages/required.py`)
@@ -127,8 +127,15 @@ Pour chaque section : requêtes tirées du plan (`search_terms`, ou une requête
 réduite), nombre de sources selon la profondeur (3, 5 ou 8 ;
 `max_sources_per_section` les remplace), moteurs de la cascade. La cascade
 retient les 3 meilleurs moteurs disponibles de l'axe de la section, d'après le
-catalogue de moteurs lu sur SearXNG. Les contraintes de domaines s'appliquent
-après la recherche, sur un lot plus large (`search_pool_multiplier`). Une
+catalogue de moteurs lu sur SearXNG. L'axe généraliste interroge Wikipédia et
+`cascade_web_engines` index du web (3), dans l'ordre de `WEB_INDEXES`
+(`app/services/engine_catalog.py`) ; un index encore dans son intervalle
+d'espacement cède sa place à un index libre. Un moteur que SearXNG signale en
+panne est remplacé par une seconde requête limitée aux remplaçants.
+
+Le filtre de pertinence et les contraintes de domaines s'appliquent après la
+recherche, sur un lot plus large (`search_pool_multiplier`). Les résultats
+au-delà du nombre voulu forment une réserve pour l'extraction (3.5). Une
 requête à opérateur (`site:`, `filetype:`) sans résultat est rejouée sans
 opérateur (`collecte.repli_sans_operateur`). Un échec de recherche donne une
 section sans source (`collecte.recherche_section_echec`), pas un rapport en
@@ -141,6 +148,11 @@ Chaque URL de la section est extraite (au plus `extraction_url_cap_default`,
 d'extraction par requête évite d'extraire deux fois la même page pour deux
 sections. Le document entier est découpé en passages (`app/utils/chunking.py`),
 jamais tronqué : tout le texte reste candidat à la sélection.
+
+Les pages d'une section sont lues ensemble (`extraction_parallel_pages`, 4) et
+leurs passages rendus dans l'ordre des résultats. Une page en échec est
+consignée (`collecte.extraction_url_echec`) et remplacée par la suivante de la
+réserve ; la réserve n'est pas entamée sinon.
 
 ### 3.6 Collecte et complément (`stages/collect.py`)
 

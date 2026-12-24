@@ -155,7 +155,7 @@ class PipelineConfig:
 
     # Etape exploration
     exploration_max_results: int = 8  # resultats demandes a l'exploration initiale
-    exploration_engines: str = "google,duckduckgo"  # moteurs de l'exploration sans requete de plan
+    exploration_engines: str = ""  # moteurs imposes a l'exploration ; vide : axe generaliste de la cascade
     exploration_snippet_chars: int = 200  # longueur de l'extrait gardee par resultat d'exploration
     exploration_rich_min_sources: int = 6  # sources trouvees a partir desquelles le champ est "rich"
     exploration_moderate_min_sources: int = 3  # sources trouvees a partir desquelles le champ est "moderate"
@@ -189,9 +189,10 @@ class PipelineConfig:
     search_sources_light: int = 3  # sources par section de profondeur "light"
     search_sources_moderate: int = 5  # sources par section de profondeur "moderate" (et profondeur inconnue)
     search_sources_deep: int = 8  # sources par section de profondeur "deep"
-    search_pool_multiplier: int = 3  # facteur de resultats demandes quand des contraintes de domaines filtrent apres coup
+    search_pool_multiplier: int = 3  # facteur de resultats demandes : le filtre de pertinence, les contraintes de domaines et les pages en echec en retirent
     search_snippet_chars: int = 300  # longueur de l'extrait gardee par resultat de section
     cascade_engines_per_axis: int = 3  # moteurs retenus par axe dans la cascade
+    cascade_web_engines: int = 3  # index du web interroges sur l'axe generaliste, en plus de Wikipedia ; 0 : ordre de preference seul
     search_fallback_query_words: int = 6  # mots gardes par la requete raccourcie du dernier repli
     complement_default_sources_per_section: int = 2  # seuil de sources par section si le plan n'en donne pas
     complement_depth_light_delta: int = -1  # ajustement du seuil de sources pour une section "light"
@@ -207,6 +208,7 @@ class PipelineConfig:
     targeted_structured_input_chars: int = 2000  # caracteres envoyes a l'extraction structuree ciblee
 
     # Etape extraction
+    extraction_parallel_pages: int = 4  # pages d'une section lues en meme temps ; 1 : une par une
     extraction_url_cap_default: int = 5  # pages extraites par section sans plafond ni suivi de profondeur
     step_preview_chars: int = 100  # longueur des apercus d'entree et de sortie des etapes tracees
 

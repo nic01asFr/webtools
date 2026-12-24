@@ -21,8 +21,9 @@ from app.api.models import (
 from app.core.llm import get_llm_client
 from app.core.llm.base import LLMClientError, LLMEmptyContentError, LLMTimeoutError
 from app.manager import shared_manager
-from app.services.search_service import SearchResult, searxng_client
+from app.services.search_service import SearchResult, searxng_client, web_search
 from app.utils.passages import select_passages, source_text
+from app.utils.ranked_fetch import fetch_ranked
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -76,11 +77,6 @@ async def _collect_sources(
     Une source en echec est remplacee par le resultat suivant. Rend (sources
     extraites dans l'ordre des resultats, sources ecartees, nombre tente).
     """
-    extracted: dict[int, dict] = {}
-    discarded: dict[int, str] = {}
-    running: dict[asyncio.Task, int] = {}
-    deadline = time.monotonic() + budget_s
-    started = 0
 
     async def _extract(result: SearchResult) -> dict | str:
         """Source extraite, ou raison de l'ecart."""
@@ -101,43 +97,22 @@ async def _collect_sources(
             "score": getattr(result, "score", 0.0),
         }
 
-    try:
-        while True:
-            while (
-                started < len(candidates)
-                and len(extracted) + len(running) < wanted
-                and len(running) < QUICK_PARALLEL_PAGES
-            ):
-                running[asyncio.create_task(_extract(candidates[started]))] = started
-                started += 1
-            remaining = deadline - time.monotonic()
-            if not running or remaining <= 0:
-                break
-            done, _ = await asyncio.wait(
-                running, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
-            )
-            for task in done:
-                rank, outcome = running.pop(task), task.result()
-                if isinstance(outcome, str):
-                    discarded[rank] = outcome
-                else:
-                    extracted[rank] = outcome
-        for rank in running.values():
-            logger.warning("Extraction trop lente, page ecartee : %s", candidates[rank].url)
-            discarded[rank] = "delai_depasse"
-    finally:
-        for task in running:
-            task.cancel()
-        await asyncio.gather(*running, return_exceptions=True)
-
-    return (
-        [extracted[rank] for rank in sorted(extracted)],
-        [
-            QuickResearchDiscardedSource(url=candidates[rank].url, reason=discarded[rank])
-            for rank in sorted(discarded)
-        ],
-        started,
+    outcomes: dict[int, dict | str] = {}
+    started = await fetch_ranked(
+        candidates, _extract, lambda outcome: isinstance(outcome, dict), outcomes,
+        wanted=wanted, parallel=QUICK_PARALLEL_PAGES, budget_s=budget_s,
     )
+    extracted: list[dict] = []
+    discarded: list[QuickResearchDiscardedSource] = []
+    for rank in range(started):
+        outcome = outcomes.get(rank, "delai_depasse")
+        if isinstance(outcome, dict):
+            extracted.append(outcome)
+        else:
+            discarded.append(QuickResearchDiscardedSource(url=candidates[rank].url, reason=outcome))
+            if outcome == "delai_depasse":
+                logger.warning("Extraction trop lente, page ecartee : %s", candidates[rank].url)
+    return extracted, discarded, started
 
 
 async def _verify_and_correct(
@@ -194,8 +169,9 @@ async def research_quick(request: QuickResearchRequest) -> QuickResearchResponse
 
     try:
         try:
-            search_results = await searxng_client.search(
-                query=request.query,
+            search_results = await web_search(
+                searxng_client,
+                request.query,
                 max_results=request.max_sources * QUICK_SEARCH_POOL_FACTOR,
             )
         except Exception:

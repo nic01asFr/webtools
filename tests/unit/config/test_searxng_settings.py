@@ -14,6 +14,7 @@ from app.services.engine_catalog import (
     DEFAULT_AXIS,
     EXCLUDED_CATEGORIES,
     EXCLUDED_ENGINES,
+    WEB_INDEXES,
 )
 from app.services.search_service import SearXNGClient
 
@@ -30,7 +31,7 @@ def moteurs(reglages: dict) -> dict[str, dict]:
 
 
 def _attendus_par_axe() -> set[str]:
-    return {n for noms in AXIS_PREFERENCE.values() for n in noms}
+    return {n for noms in AXIS_PREFERENCE.values() for n in noms} | set(WEB_INDEXES)
 
 
 def test_format_json_active(reglages: dict) -> None:
@@ -77,3 +78,31 @@ def test_categories_coherentes_avec_les_axes(moteurs: dict[str, dict]) -> None:
             assert nom in AXIS_PREFERENCE[axe_reel], (
                 f"{nom} (axe attendu {axe}) tombe sur l'axe {axe_reel} avec {cats}"
             )
+
+
+def test_index_du_web_sur_l_axe_generaliste(moteurs: dict[str, dict]) -> None:
+    for nom in WEB_INDEXES:
+        assert "general" in moteurs[nom]["categories"], nom
+
+
+def test_bing_coupe(moteurs: dict[str, dict]) -> None:
+    """Il repond sur un seul mot de la requete : hors sujet, sans erreur signalee."""
+    assert moteurs["bing"]["disabled"] is True
+
+
+def test_naver_lit_le_lien_du_titre(moteurs: dict[str, dict]) -> None:
+    """Le moteur amont rend le premier lien du bloc : la page d'accueil du site."""
+    from lxml import html
+
+    naver = moteurs["naver"]
+    page = html.fromstring("""
+      <div class="fds-web-normal-doc-root">
+        <a href="https://www.ft.com/"><span>ft.com</span></a>
+        <a href="https://www.ft.com/content/18d0"><span class="sds-comps-text-type-headline1">Croatia</span></a>
+        <a href="https://www.ft.com/content/18d0"><span class="sds-comps-text-type-body1">Euro</span></a>
+      </div>""")
+    (bloc,) = page.xpath(naver["results_xpath"])
+    assert naver["engine"] == "xpath"
+    assert bloc.xpath(naver["url_xpath"]) == ["https://www.ft.com/content/18d0"]
+    assert bloc.xpath(naver["title_xpath"])[0].text_content() == "Croatia"
+    assert bloc.xpath(naver["content_xpath"])[0].text_content() == "Euro"

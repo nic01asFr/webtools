@@ -201,19 +201,21 @@ async def collect_section_data(
         "deep": ctx.config.complement_depth_deep_delta,
     }
 
-    for section_name, section_config in section_targets.items():
-        known = distinct_sources(extracted_by_section.get(section_name, []))
+    async def _complement(section_name: str, section_config: Dict) -> None:
+        """Comble une section sous son seuil de sources ; n'ecrit que dans sa cle."""
+        known = distinct_sources(extracted_by_section[section_name])
         n_sources = len(known)
         depth = section_config.get("depth", "moderate")
         threshold = max(
             ctx.config.complement_min_threshold,
             base_threshold + DEPTH_MODULATION.get(depth, 0),
         )
-
-        if n_sources < threshold:
-            logger.info(
-                f"  🔎 Complément pré-rédaction pour '{section_name}': {n_sources}/{threshold} sources"
-            )
+        if n_sources >= threshold:
+            return
+        logger.info(
+            f"  🔎 Complément pré-rédaction pour '{section_name}': {n_sources}/{threshold} sources"
+        )
+        async with extraction_semaphore:
             left = _collect_left()
             if left is not None and left <= 0:
                 logger.warning(f"  Complement de '{section_name}' saute : echeance globale")
@@ -223,21 +225,17 @@ async def collect_section_data(
                     sources=n_sources,
                     seuil=threshold,
                 )
-                continue
-            key_questions = section_config.get("key_questions", [])
+                return
             search = targeted_search_with_cause(
                 svc,
                 query=query,
                 section_title=section_name,
-                missing=key_questions,
+                missing=section_config.get("key_questions", []),
                 ctx=ctx,
                 known_urls=list(known.values()),
             )
             try:
-                if left is None:
-                    extra, cause = await search
-                else:
-                    extra, cause = await asyncio.wait_for(search, timeout=left)
+                extra, cause = await asyncio.wait_for(search, timeout=left)
             except asyncio.TimeoutError:
                 logger.warning(f"  Complement de '{section_name}' interrompu : echeance globale")
                 ctx.diagnostics.note(
@@ -248,22 +246,33 @@ async def collect_section_data(
                     interrompu=True,
                 )
                 extra, cause = None, "echeance globale atteinte"
-            if extra and extra.get("sources"):
-                extracted_by_section[section_name] = (
-                    extracted_by_section.get(section_name, []) + extra["sources"]
-                )
-                logger.info(
-                    f"     +{len(extra['sources'])} passage(s), total: {len(extracted_by_section[section_name])}"
-                )
-            details: Dict[str, Any] = {
-                "section": section_name,
-                "sources_avant": n_sources,
-                "sources_apres": len(distinct_sources(extracted_by_section[section_name])),
-                "seuil": threshold,
-            }
-            if cause:
-                details["cause"] = cause
-            ctx.diagnostics.note("collecte.complement", **details)
+        if extra and extra.get("sources"):
+            extracted_by_section[section_name] = (
+                extracted_by_section[section_name] + extra["sources"]
+            )
+            logger.info(
+                f"     +{len(extra['sources'])} passage(s), total: {len(extracted_by_section[section_name])}"
+            )
+        details: Dict[str, Any] = {
+            "section": section_name,
+            "sources_avant": n_sources,
+            "sources_apres": len(distinct_sources(extracted_by_section[section_name])),
+            "seuil": threshold,
+        }
+        if cause:
+            details["cause"] = cause
+        ctx.diagnostics.note("collecte.complement", **details)
+
+    # Meme plafond de sections simultanees que la collecte. Une erreur
+    # inattendue laisse sa section telle quelle au lieu d'annuler le rapport.
+    outcomes = await asyncio.gather(
+        *[_complement(name, cfg) for name, cfg in section_targets.items()],
+        return_exceptions=True,
+    )
+    for name, outcome in zip(section_targets, outcomes):
+        if isinstance(outcome, Exception):
+            logger.error(f"  Complement de '{name}' en echec : {outcome}")
+            ctx.diagnostics.note("collecte.complement_echec", section=name, error=str(outcome))
 
     # Sources requises (V4-4) : candidates pour toutes les sections, apres le
     # complement pour ne pas fausser le decompte de sources de chaque section.

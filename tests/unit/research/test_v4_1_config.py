@@ -42,7 +42,9 @@ EXPECTED_DEFAULTS: dict[str, Any] = {
     "search_relevance_gate": True,
     "max_sources_per_section": None,
     "exploration_max_results": 8,
-    "exploration_engines": "google,duckduckgo",
+    "exploration_engines": "",
+    "extraction_parallel_pages": 4,
+    "cascade_web_engines": 3,
     "exploration_snippet_chars": 200,
     "exploration_rich_min_sources": 6,
     "exploration_moderate_min_sources": 3,
@@ -204,7 +206,6 @@ def test_la_requete_de_recherche_lit_sa_configuration() -> None:
 
 def test_la_taille_du_pool_lit_sa_configuration() -> None:
     orch = _orch(PipelineConfig(search_pool_multiplier=7))
-    assert search_pool_size(orch.services(), 5) == 5
-    ctx = ExecutionContext("q", config=orch.config)
-    ctx.domains_whitelist = ["example.org"]
-    assert search_pool_size(orch.services(), 5, ctx) == 35
+    assert search_pool_size(orch.services(), 5) == 35
+    ctx = ExecutionContext("q", config=PipelineConfig(search_pool_multiplier=2))
+    assert search_pool_size(orch.services(), 5, ctx) == 10

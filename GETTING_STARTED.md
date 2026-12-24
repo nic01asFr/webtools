@@ -71,8 +71,7 @@ export WEBTOOLS_MCP_PYTHON=$PWD/venv-mcp/bin/python
 La configuration SearXNG est `docker/searxng/settings.yml`
 (`SEARXNG_SETTINGS_PATH` dans `start_all.sh`) ; le test
 `tests/unit/config/test_searxng_settings.py` verifie qu'elle active chaque
-moteur nomme dans `AXIS_PREFERENCE`, `ENGINE_INTERVALS` et
-`FALLBACK_PROFILES`. Ajouter un moteur au code oblige a l'ajouter au YAML.
+moteur nomme dans `AXIS_PREFERENCE`, `WEB_INDEXES` et `ENGINE_INTERVALS`. Ajouter un moteur au code oblige a l'ajouter au YAML.
 
 ### Regenerer les fichiers de verrou
 

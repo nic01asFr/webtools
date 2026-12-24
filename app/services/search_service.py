@@ -6,11 +6,19 @@ import asyncio
 import logging
 import os
 import time
-from typing import Dict, List, Optional
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
+
 import httpx
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
+
+# Recherches gardees en memoire (la plus ancienne sort) : sans borne, un
+# service lance des semaines gardait toutes les requetes jamais redemandees.
+SEARCH_CACHE_ENTRIES = 256
 
 
 class SearchUnavailableError(Exception):
@@ -29,6 +37,16 @@ class SearchResult(BaseModel):
     engine: str = ""
     score: float = 0.0
     category: str = "general"
+
+
+def _has_host(url: str) -> bool:
+    """Faux pour les adresses inexploitables rendues par certains moteurs
+    ("http:///go/v1/...", "javascript:...") : elles prenaient une place."""
+    try:
+        parts = urlsplit(url)
+        return parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        return False
 
 
 class SearXNGClient:
@@ -87,23 +105,14 @@ class SearXNGClient:
         "brave": 8.0,
         "duckduckgo": 8.0,
         "startpage": 10.0,
-        "bing": 8.0,
-        "mojeek": 5.0,
         "qwant": 5.0,
-        # Index alternatifs ajoutes a l'axe generaliste. Ils sont eux aussi
-        # scrapes (pas d'API publique), donc espaces — mais moins que les
-        # grands moteurs : ils sont moins sollicites a l'echelle du web et
-        # se sont montres stables sur les tests (3 requetes chacun, aucun
-        # echec). Valeur prudente, a ajuster si des suspensions
-        # apparaissent.
-        "swisscows": 4.0,
-        "neosearch": 4.0,
-        "searchzee": 4.0,
-        "startpagina": 4.0,
-        "resulthunter": 4.0,
-        "seznam": 4.0,
-        "yacy": 4.0,
+        # Index de l'axe generaliste, scrapes eux aussi. 20 recherches de suite
+        # a cet intervalle le 24/12/2026, sans suspension.
+        "yahoo": 4.0,
+        "abcnyheter": 4.0,
+        "s1search": 4.0,
         "naver": 4.0,
+        "seznam": 4.0,
     }
     DEFAULT_ENGINE_INTERVAL = 0.5  # API publiques : Wikipedia, PubMed, arXiv...
 
@@ -123,6 +132,16 @@ class SearXNGClient:
             await engine_catalog.ensure_loaded()
         except Exception as e:  # noqa: BLE001 - le rechargement est best-effort
             logger.warning(f"Rechargement du catalogue de moteurs impossible ({e})")
+
+    @classmethod
+    def engine_wait(cls, name: str) -> float:
+        """Secondes avant le prochain creneau libre d'un moteur."""
+        key = name.strip().lower()
+        last = cls._engine_last_at.get(key)
+        if last is None:
+            return 0.0
+        interval = cls.ENGINE_INTERVALS.get(key, cls.DEFAULT_ENGINE_INTERVAL)
+        return max(0.0, last + interval - time.monotonic())
 
     @classmethod
     async def _respect_rate_limit(cls, engines: Optional[str] = None):
@@ -186,7 +205,7 @@ class SearXNGClient:
         # TTL court (10 min) : la duree d'un rapport, pas au-dela — les
         # resultats de recherche vieillissent, et on ne veut pas servir des
         # resultats perimes a un rapport lance une heure plus tard.
-        self._cache: dict = {}
+        self._cache: OrderedDict[str, tuple[List[SearchResult], float]] = OrderedDict()
         self._cache_ttl = 600
         logger.info(f"SearXNG client initialized with base_url: {base_url}")
 
@@ -240,7 +259,8 @@ class SearXNGClient:
             payload, ts = cached
             if _time.time() - ts < self._cache_ttl:
                 logger.info(f"Cache hit recherche: '{query[:60]}' ({len(payload)} résultats)")
-                return payload
+                self._cache.move_to_end(cache_key)
+                return list(payload)  # copie : un appelant peut trier ou filtrer sur place
             del self._cache[cache_key]
 
         await self._retry_catalog_load()
@@ -262,6 +282,7 @@ class SearXNGClient:
 
         results: List[SearchResult] = []
         seen_urls = set()
+        answered: set[str] = set()  # moteurs ayant fourni un resultat
 
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
@@ -310,8 +331,9 @@ class SearXNGClient:
                         break  # plus de resultats, inutile de continuer
 
                     for r in page_results:
+                        answered.update(r.get("engines") or filter(None, [r.get("engine")]))
                         url = r.get("url", "")
-                        if url in seen_urls:
+                        if url in seen_urls or not _has_host(url):
                             continue
                         seen_urls.add(url)
                         results.append(SearchResult(
@@ -333,7 +355,7 @@ class SearXNGClient:
                 # cooldown. Le champ engine est conserve depuis l'etape A.
                 try:
                     from app.services.engine_catalog import engine_catalog
-                    for name in {r.engine for r in results if r.engine}:
+                    for name in answered:
                         engine_catalog.mark_success(name)
                 except Exception:
                     pass
@@ -344,7 +366,9 @@ class SearXNGClient:
                 # suspendu) pendant tout le TTL, alors qu'un nouvel essai
                 # quelques minutes plus tard aurait pu aboutir.
                 if results:
-                    self._cache[cache_key] = (results, _time.time())
+                    self._cache[cache_key] = (list(results), _time.time())
+                    while len(self._cache) > SEARCH_CACHE_ENTRIES:
+                        self._cache.popitem(last=False)
                 return results
 
         except Exception as e:
@@ -370,6 +394,82 @@ class SearXNGClient:
         except Exception as e:
             logger.error(f"SearXNG health check failed: {e}")
             return False
+
+
+async def search_descending(
+    client: Any,
+    query: str,
+    engines: List[str],
+    reselect: Callable[[], Awaitable[List[str]]],
+    *,
+    max_results: int,
+    language: str = "all",
+) -> List[SearchResult]:
+    """Recherche sur `engines` ; un moteur en panne est remplace aussitot.
+
+    SearXNG signale les moteurs muets dans sa reponse, et le catalogue les
+    ecarte. Sans cette seconde requete, limitee aux remplacants, la descente de
+    la cascade ne profitait qu'a la recherche SUIVANTE.
+    """
+    from app.services.engine_catalog import engine_catalog
+
+    found = list(await client.search(
+        query=query, max_results=max_results, language=language,
+        engines=",".join(engines) if engines else None,
+    ) or [])
+    if all(engine_catalog.is_available(name) for name in engines):
+        return found
+    spare = [name for name in await reselect() if name not in engines]
+    if not spare:
+        return found
+    logger.info(f"Moteurs en panne remplaces par {spare} pour '{query[:60]}'")
+    try:
+        more = list(await client.search(
+            query=query, max_results=max_results, language=language, engines=",".join(spare)
+        ) or [])
+    except SearchUnavailableError:
+        if found:
+            return found
+        raise
+    merged: Dict[str, SearchResult] = {}
+    for rank in range(max(len(found), len(more))):
+        for results in (found, more):
+            if rank < len(results):
+                merged.setdefault(results[rank].url, results[rank])
+    return list(merged.values())[:max_results]
+
+
+async def web_search(
+    client: Any, query: str, *, max_results: int, language: str = "all"
+) -> List[SearchResult]:
+    """Recherche sans moteur impose (/search, recherche rapide).
+
+    Memes moteurs que l'axe generaliste de la recherche approfondie, au lieu
+    de tous les moteurs actifs a chaque appel. Aucun resultat, ou catalogue
+    indisponible : recherche sans selection.
+    """
+    from app.research.pipeline_config import PipelineConfig
+    from app.services.engine_catalog import DEFAULT_AXIS, engine_catalog
+
+    cfg = PipelineConfig.from_env()
+    await engine_catalog.ensure_loaded()
+
+    async def select() -> List[str]:
+        return engine_catalog.cascade(
+            per_axis=cfg.cascade_engines_per_axis,
+            axes=[DEFAULT_AXIS],
+            web=cfg.cascade_web_engines,
+            wait=SearXNGClient.engine_wait,
+        )
+
+    engines = await select()
+    if engines:
+        found = await search_descending(
+            client, query, engines, select, max_results=max_results, language=language
+        )
+        if found:
+            return found
+    return await client.search(query=query, max_results=max_results, language=language)
 
 
 # Instance globale du client. L'URL vient de Settings (source unique, C15).

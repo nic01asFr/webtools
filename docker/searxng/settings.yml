@@ -38,6 +38,9 @@ search:
 # de app/services/engine_catalog.py (CATEGORY_TO_AXIS) :
 #   generaliste -> general/web ; academique -> science ;
 #   actualite -> news ; technique -> it ; encyclopedique -> wikimedia.
+# Retires le 24/12/2026, en echec a chaque appel : swisscows, mojeek (refus),
+# neosearch, searchzee, startpagina, resulthunter (reponse illisible pour cette
+# version), yacy (delai depasse, 5 s perdues a chaque recherche large).
 # "wikipedia search" n'existe pas en amont : c'est le moteur mediawiki sur
 # l'API de recherche de Wikipedia (le moteur amont "wikipedia" ne fait
 # qu'un acces par titre exact).
@@ -47,6 +50,22 @@ engines:
     shortcut: wps
     base_url: "https://{language}.wikipedia.org/"
     search_type: "text"
+    categories: [general, web]
+    disabled: false
+    inactive: false
+
+  # Index du web de l'axe generaliste (WEB_INDEXES), mesures le 24/12/2026.
+  - name: yahoo
+    categories: [general, web]
+    disabled: false
+    inactive: false
+
+  - name: abcnyheter
+    categories: [general, web]
+    disabled: false
+    inactive: false
+
+  - name: s1search
     categories: [general, web]
     disabled: false
     inactive: false
@@ -61,43 +80,26 @@ engines:
     disabled: false
     inactive: false
 
-  - name: swisscows
-    categories: [general, web]
-    disabled: false
-    inactive: false
-
-  - name: neosearch
-    categories: [general, web]
-    disabled: false
-    inactive: false
-
-  - name: searchzee
-    categories: [general, web]
-    disabled: false
-    inactive: false
-
-  - name: startpagina
-    categories: [general, web]
-    disabled: false
-    inactive: false
-
-  - name: resulthunter
-    categories: [general, web]
-    disabled: false
-    inactive: false
-
   - name: seznam
     categories: [general, web]
     disabled: false
     inactive: false
 
-  - name: yacy
-    categories: [general, web]
-    disabled: false
-    inactive: false
-
+  # Moteur generique au lieu du moteur naver amont : celui-ci rend le premier
+  # lien de chaque bloc, c'est-a-dire la page d'accueil du site, au lieu du
+  # lien du titre (65 resultats sur 161 le 24/12/2026). A retirer quand
+  # l'amont sera corrige.
   - name: naver
+    engine: xpath
     categories: [general, web]
+    paging: true
+    page_size: 15
+    first_page_num: 1
+    search_url: "https://search.naver.com/search.naver?query={query}&where=web&start={pageno}"
+    results_xpath: "//div[contains(@class, 'fds-web-normal-doc-root')]"
+    url_xpath: ".//a[.//span[contains(@class, 'sds-comps-text-type-headline1')]]/@href"
+    title_xpath: ".//span[contains(@class, 'sds-comps-text-type-headline1')]"
+    content_xpath: ".//span[contains(@class, 'sds-comps-text-type-body1')]"
     disabled: false
     inactive: false
 
@@ -136,14 +138,12 @@ engines:
     disabled: false
     inactive: false
 
+  # Coupe : a un client automatique, bing repond sur un seul mot de la requete
+  # (recettes, sushis, sites pour adultes) sans signaler d'erreur, et ces
+  # resultats prenaient la tete du classement.
   - name: bing
     categories: [general, web]
-    disabled: false
-    inactive: false
-
-  - name: mojeek
-    categories: [general, web]
-    disabled: false
+    disabled: true
     inactive: false
 
   - name: qwant
