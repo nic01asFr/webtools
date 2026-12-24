@@ -10,6 +10,10 @@ from typing import Any, Iterator, Sequence
 # Un seul coeur suffit a ces volumes. Sans cette borne, la bibliotheque de
 # calcul reserve un fil et ses tampons par coeur de l'hote (128 sur le pod).
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+# Des 4 Mo, numpy demande au noyau des grandes pages. Sur un hote a la memoire
+# fragmentee, le noyau la reorganise d'abord : 1 a 8 s par tableau sur le pod,
+# contre 4 ms sans cette demande (mesure du 24/12/2026).
+os.environ.setdefault("NUMPY_MADVISE_HUGEPAGE", "0")
 
 import numpy as np  # noqa: E402
 

@@ -4,7 +4,10 @@ Mesure du 24/12/2026 : le croisement en Python pur figeait l'API entiere
 jusqu'a 124 s par section (901 passages)."""
 
 import asyncio
+import os
 import random
+import subprocess
+import sys
 import time
 from typing import Any
 
@@ -242,3 +245,24 @@ async def test_nombre_de_vecteurs_inattendu_est_un_echec() -> None:
     with pytest.raises(ValueError, match="0 vecteur"):
         await embed_with_cache(Short(), ctx.embedding_cache, ["a"])
     assert ctx.embedding_cache.failure
+
+
+def test_numpy_est_regle_avant_son_chargement_par_le_service() -> None:
+    """numpy lit ces variables a son import : un module qui l'importerait plus
+    tot rendrait le reglage de vectors.py sans effet."""
+    script = (
+        "import os, sys\n"
+        "class Hook:\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name == 'numpy':\n"
+        "            print('REGLAGE', os.environ.get('NUMPY_MADVISE_HUGEPAGE'),"
+        " os.environ.get('OPENBLAS_NUM_THREADS'))\n"
+        "            sys.meta_path.remove(self)\n"
+        "sys.meta_path.insert(0, Hook())\n"
+        "import app.main\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k not in ("NUMPY_MADVISE_HUGEPAGE", "OPENBLAS_NUM_THREADS")}
+    done = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, env=env, timeout=60, check=True
+    )
+    assert "REGLAGE 0 1" in done.stdout
