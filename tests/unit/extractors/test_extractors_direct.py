@@ -5,6 +5,7 @@ from typing import Any
 from app.core.browser.playwright_manager import install_ssrf_route
 from app.extractors.direct_extractor import DirectExtractor
 from helpers_extractors import FakePage, FakeRequest, FakeRoute, make_resolver, page_factory_for
+from playwright.async_api import Error as PlaywrightError
 
 URL = "https://site.test/article"
 HTML = (
@@ -108,3 +109,62 @@ async def test_images_polices_et_medias_non_charges() -> None:
         issues[kind] = route.action
     assert issues["script"] == issues["xhr"] == "continue"
     assert all(issues[k].startswith("abort") for k in ("image", "font", "media"))
+
+
+# --- page qui se recharge d'elle-meme (EUR-Lex, 24/12/2026) ------------------------
+
+
+class ReloadingPage(FakePage):
+    """Page d'attente dont le script recharge l'adresse : les premieres
+    lectures tombent pendant la navigation."""
+
+    def __init__(self, evaluate_failures: int, content_failures: int = 0) -> None:
+        super().__init__(status=202, html=HTML)
+        self.evaluate_failures = evaluate_failures
+        self.content_failures = content_failures
+
+    async def evaluate(self, script: str) -> int:
+        if self.evaluate_failures:
+            self.evaluate_failures -= 1
+            raise PlaywrightError("Page.evaluate: Execution context was destroyed")
+        return await super().evaluate(script)
+
+    async def content(self) -> str:
+        if self.content_failures:
+            self.content_failures -= 1
+            raise PlaywrightError("Page.content: page is navigating and changing the content")
+        return await super().content()
+
+
+async def test_page_rechargee_pendant_l_attente_lue_apres_le_rechargement() -> None:
+    res = await _run(ReloadingPage(evaluate_failures=3))
+    assert res.success, res.error
+    assert "Un texte assez long" in res.content
+
+
+async def test_page_rechargee_au_moment_de_la_lecture_relue() -> None:
+    res = await _run(ReloadingPage(evaluate_failures=0, content_failures=1))
+    assert res.success, res.error
+
+
+async def test_page_qui_se_recharge_sans_fin_est_un_echec_borne() -> None:
+    page = ReloadingPage(evaluate_failures=10_000, content_failures=10_000)
+    res = await _run(page)
+    assert not res.success
+    assert page.waited_ms <= 6000
+
+
+async def test_verification_crowdsec_n_est_pas_un_contenu() -> None:
+    # Cas reel du 24/12/2026 (anses.fr, HTTP 200) : cinq "sources" identiques
+    # de 335 caracteres, puis sections refusees faute de contenu.
+    html = (
+        "<html><head><title>CrowdSec Challenge</title></head><body><article>"
+        "<p>This page runs a brief security check to confirm you are not a bot.</p>"
+        "<p>The verification is automatic and typically completes within a few seconds. "
+        "No action is required on your part.</p><p>Cookies must be enabled for this site: "
+        "the result of the check is stored in one.</p><p>This check is powered by CrowdSec, "
+        "a collaborative cybersecurity platform.</p></article></body></html>"
+    )
+    res = await _run(FakePage(status=200, html=html))
+    assert not res.success
+    assert "anti-robot" in res.error

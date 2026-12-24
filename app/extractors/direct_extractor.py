@@ -8,6 +8,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from app.api.models import WebResult
@@ -36,18 +37,36 @@ MAX_WAIT_MS = 5000
 _TEXT_LENGTH_JS = "document.body ? document.body.innerText.length : 0"
 
 
+async def _text_length(page: Any) -> int:
+    """Longueur du texte visible ; 0 pendant une navigation. Certains sites
+    (EUR-Lex) servent d'abord une page dont le script recharge l'adresse."""
+    try:
+        return await page.evaluate(_TEXT_LENGTH_JS)
+    except PlaywrightError:
+        return 0
+
+
 async def wait_for_content(page: Any) -> None:
     """Attend que le texte visible soit stable, MAX_WAIT_MS au plus."""
-    length = await page.evaluate(_TEXT_LENGTH_JS)
+    length = await _text_length(page)
     stable = waited = 0
     while waited < MAX_WAIT_MS:
         await page.wait_for_timeout(POLL_MS)
         waited += POLL_MS
-        current = await page.evaluate(_TEXT_LENGTH_JS)
+        current = await _text_length(page)
         stable = stable + POLL_MS if current == length else 0
         length = current
         if stable >= (SETTLED_MS if length >= MIN_STATIC_CHARS else SHORT_SETTLED_MS) and length:
             return
+
+
+async def _read(page: Any) -> tuple[str, str]:
+    """HTML et titre ; une seconde lecture si la page naviguait a la premiere."""
+    try:
+        return await page.content(), await page.title()
+    except PlaywrightError:
+        await page.wait_for_timeout(SETTLED_MS)
+        return await page.content(), await page.title()
 
 
 class DirectExtractor(BaseExtractor):
@@ -98,8 +117,7 @@ class DirectExtractor(BaseExtractor):
                     )
 
                 await wait_for_content(page)
-                page_html = await page.content()
-                page_title = await page.title()
+                page_html, page_title = await _read(page)
 
         except PlaywrightTimeout:
             logger.error(f"Timeout lors de l'extraction de {url}")

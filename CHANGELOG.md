@@ -36,6 +36,8 @@
 - PDF dont la signature est précédée de quelques octets, comme la norme
   l'admet : reconnus au lieu d'être rejetés.
 - Page XHTML avec déclaration XML : les dates balisées `<time>` sont gardées.
+- Page de vérification CrowdSec (anses.fr) reconnue comme un refus du site : son
+  texte passait pour une source.
 - `/vision/health` répond `unavailable` si le fournisseur configuré ne gère pas
   les images ; il se fiait à la seule présence d'une clé.
 - `/research/quick` : pages extraites en parallèle, source en échec remplacée

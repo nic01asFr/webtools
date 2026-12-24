@@ -393,6 +393,7 @@ def test_page_de_verification_anti_robot_non_comptee_comme_lue() -> None:
                               request=httpx.Request("GET", "https://oadoi.org/x"))
     page = page_from_response("https://oadoi.org/x", response)
     assert page.status == "bloquee" and not page.ok and page.browser_may_help
+    assert block_reason("This page runs a brief security check to confirm you are not a bot.")
     # Un long article qui parle de captcha reste un article.
     assert block_reason("Les captcha sont etudies dans cet article. " * 200) is None
 

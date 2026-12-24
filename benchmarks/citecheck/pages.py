@@ -51,7 +51,7 @@ STATUS_OK = "ok"
 _BLOCK_PAGE = re.compile(
     r"client challenge|just a moment\.\.\.|checking your browser|attention required|"
     r"verify(?:ing)? (?:that )?you are (?:a )?human|are you a robot|captcha|access denied|"
-    r"request blocked|unusual traffic|enable javascript and cookies",
+    r"request blocked|unusual traffic|enable javascript and cookies|confirm (?:that )?you are not a (?:ro)?bot",
     re.IGNORECASE,
 )
 BLOCK_PAGE_MAX_CHARS = 3000
