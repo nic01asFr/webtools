@@ -98,7 +98,7 @@ class AuthorizeGateMiddleware(BaseHTTPMiddleware):
         if request.method == "POST":
             form = await request.form()
             submitted = form.get("key", "")
-            if hmac.compare_digest(str(submitted), MCP_ACCESS_KEY):
+            if hmac.compare_digest(str(submitted).encode(), MCP_ACCESS_KEY.encode()):
                 # Cle correcte : poser le cookie, re-soumettre en GET vers
                 # la meme URL (avec les parametres OAuth d'origine intacts,
                 # deja dans la query string de la requete initiale)
@@ -248,6 +248,10 @@ _TRANSPORT: httpx.AsyncBaseTransport | None = None
 
 _QUICK_TIMEOUT = 120.0
 _SHORT_TIMEOUT = 60.0
+
+# Un rapport de 850 000 caracteres rendu d'un bloc depasse le contexte de
+# l'agent appelant ou la limite du client. Environ 12 000 jetons par appel.
+DEFAULT_PAGE_CHARS = 50_000
 
 
 def _deep_deadline() -> int:
@@ -515,24 +519,35 @@ def _running_count() -> int:
     return sum(1 for t in _TASKS.values() if t.get("status") == "running")
 
 
-def _deep_request_body(topic: str, max_sources_per_section: int | None) -> dict[str, Any]:
+def _deep_request_body(
+    topic: str,
+    max_sources_per_section: int | None = None,
+    language: str | None = None,
+    sections: list[str] | None = None,
+    required_urls: list[str] | None = None,
+    only_domains: list[str] | None = None,
+    excluded_domains: list[str] | None = None,
+) -> dict[str, Any]:
     """Corps de la requete /research/deep : seuls les parametres donnes sont envoyes."""
     body: dict[str, Any] = {"topic": topic, "timeout": _deep_deadline()}
     if max_sources_per_section is not None:
         body["max_sources_per_section"] = max_sources_per_section
+    if language:
+        body["context"] = {"language": language}
+    if sections:
+        body["output_format"] = {"sections": sections}
+    sources = {
+        "required": required_urls, "domains_whitelist": only_domains, "exclusions": excluded_domains,
+    }
+    if any(sources.values()):
+        body["sources"] = {name: value for name, value in sources.items() if value}
     return body
 
 
-async def _run_research_deep_background(
-    task_id: str, topic: str, max_sources_per_section: int | None = None
-) -> None:
+async def _run_research_deep_background(task_id: str, request_body: dict[str, Any]) -> None:
     task = _TASKS[task_id]
     try:
-        payload = await _api_post(
-            "/api/v1/research/deep",
-            _deep_request_body(topic, max_sources_per_section),
-            _deep_http_timeout(),
-        )
+        payload = await _api_post("/api/v1/research/deep", request_body, _deep_http_timeout())
         outcome = deep_result(payload)
         if outcome["success"]:
             task["status"] = "completed"
@@ -568,21 +583,32 @@ async def webtools_extract(
     url: Annotated[str, Field(description="URL de la page a extraire (doit commencer par http:// ou https://)")],
     prompt: Annotated[
         str | None,
-        Field(description="Consigne d'extraction personnalisee (optionnel)"),
+        Field(description="Consigne appliquee au texte de la page par un modele ; `content` porte alors sa reponse"),
     ] = None,
+    start: Annotated[int, Field(ge=0, description="Position du premier caractere rendu")] = 0,
+    max_chars: Annotated[
+        int, Field(ge=1, le=500_000, description="Nombre maximal de caracteres rendus")
+    ] = DEFAULT_PAGE_CHARS,
 ) -> dict:
     """
-    Extrait le contenu propre d'une page web (texte principal, sans navigation/pub).
-    Chaine d'escalade automatique cote API. Protege contre le SSRF.
+    Extrait le texte principal d'une page web ou d'un PDF, sans navigation ni
+    publicite. Un texte plus long que max_chars est rendu par parties :
+    `total_chars` donne sa longueur et `next_start` la position de la suite
+    (null a la fin), a repasser dans `start`.
     """
     payload: dict[str, Any] = {"url": url}
     if prompt:
         payload["prompt"] = prompt
     body = await _api_post("/api/v1/extract", payload, _QUICK_TIMEOUT)
+    content = body.get("content")
+    total = len(content) if isinstance(content, str) else 0
+    end = min(start + max_chars, total)
     return {
         "success": bool(body.get("success", False)),
         "title": body.get("title"),
-        "content": body.get("content"),
+        "content": content[start:end] if isinstance(content, str) else content,
+        "total_chars": total,
+        "next_start": end if end < total else None,
         "error": body.get("error"),
         "metadata": body.get("metadata") or {},
     }
@@ -600,14 +626,19 @@ async def webtools_extract(
 async def webtools_search(
     query: Annotated[str, Field(max_length=500, description="Termes de recherche")],
     max_results: Annotated[int, Field(ge=1, le=50, description="Nombre maximum de resultats")] = 10,
+    language: Annotated[
+        str | None, Field(max_length=16, description="Langue, par exemple fr, en ou all (defaut : fr)")
+    ] = None,
 ) -> dict:
     """
     Recherche web simple (titres, URLs, extraits) via une instance SearXNG
-    auto-hebergee. Rapide, sans appel LLM.
+    auto-hebergee. Rapide, sans appel LLM. Operateurs acceptes dans la requete :
+    site:, filetype:, "expression exacte".
     """
-    body = await _api_post(
-        "/api/v1/search", {"query": query, "max_results": max_results}, _SHORT_TIMEOUT
-    )
+    payload: dict[str, Any] = {"query": query, "max_results": max_results}
+    if language:
+        payload["language"] = language
+    body = await _api_post("/api/v1/search", payload, _SHORT_TIMEOUT)
     results = body.get("results")
     results = results if isinstance(results, list) else []
     out: dict[str, Any] = {
@@ -658,14 +689,20 @@ async def webtools_vision(
     )
 )
 async def webtools_research_quick(
-    query: Annotated[str, Field(min_length=5, max_length=500, description="Question factuelle")],
+    query: Annotated[str, Field(min_length=5, max_length=2000, description="Question factuelle")],
+    source_count: Annotated[
+        int | None, Field(ge=1, le=15, description="Nombre de sources a lire (defaut : 5)")
+    ] = None,
 ) -> dict:
     """
-    Repond a une question factuelle en quelques secondes : trouve des sources
+    Repond a une question factuelle, en moins de deux minutes : trouve des sources
     via SearXNG, les extrait, synthetise une reponse courte avec citations
     [1][2][3] et le detail des sources tentees, extraites et ecartees.
     """
-    body = await _api_post("/api/v1/research/quick", {"query": query}, _QUICK_TIMEOUT)
+    payload: dict[str, Any] = {"query": query}
+    if source_count is not None:
+        payload["max_sources"] = source_count
+    body = await _api_post("/api/v1/research/quick", payload, _QUICK_TIMEOUT)
     sources = body.get("sources")
     return {
         "success": bool(body.get("success", False)),
@@ -676,6 +713,10 @@ async def webtools_research_quick(
             for s in (sources if isinstance(sources, list) else [])
             if isinstance(s, dict)
         ],
+        "sources_attempted": body.get("sources_attempted"),
+        "sources_extracted": body.get("sources_extracted"),
+        "discarded": body.get("discarded") or [],
+        "verification": body.get("verification"),
         "error": body.get("error"),
     }
 
@@ -690,25 +731,42 @@ async def webtools_research_quick(
     )
 )
 async def webtools_research_deep(
-    topic: Annotated[str, Field(min_length=5, max_length=500, description="Sujet de la recherche approfondie")],
+    topic: Annotated[
+        str,
+        Field(min_length=5, max_length=4000, description="Sujet ou consigne detaillee de la recherche approfondie"),
+    ],
     max_sources_per_section: Annotated[
         int | None,
         Field(ge=1, le=20, description="Plafond de sources par section ; absent : selon la profondeur de la section"),
     ] = None,
+    language: Annotated[
+        str | None, Field(max_length=16, description="Langue du rapport, par exemple fr ou en (defaut : fr)")
+    ] = None,
+    sections: Annotated[
+        list[str] | None, Field(description="Titres imposes : exactement ces sections, dans cet ordre")
+    ] = None,
+    required_urls: Annotated[
+        list[str] | None, Field(description="Pages a lire obligatoirement ; un echec de lecture est signale")
+    ] = None,
+    only_domains: Annotated[
+        list[str] | None, Field(description="Seuls domaines autorises pour les sources")
+    ] = None,
+    excluded_domains: Annotated[list[str] | None, Field(description="Domaines exclus des sources")] = None,
     ctx: Context = None,
 ) -> dict:
     """
     Recherche approfondie complete sur un sujet large : rapport markdown avec
-    bibliographie et bloc diagnostics. Prend de 30 secondes a plusieurs
-    minutes (jusqu'a ~10 minutes sous forte charge) et ATTEND la fin, ce qui
+    bibliographie et bloc diagnostics. Prend plusieurs minutes, 20 au plus
+    (passe ce delai, le rapport partiel est rendu), et ATTEND la fin, ce qui
     peut declencher un timeout cote client. Pour un usage interactif,
     preferer webtools_research_deep_start + webtools_research_deep_status.
     """
     if ctx:
         await ctx.report_progress(progress=0, total=100, message=f"Demarrage de la recherche sur '{topic}'...")
-    payload = await _api_post(
-        "/api/v1/research/deep", _deep_request_body(topic, max_sources_per_section), _deep_http_timeout()
+    request_body = _deep_request_body(
+        topic, max_sources_per_section, language, sections, required_urls, only_domains, excluded_domains
     )
+    payload = await _api_post("/api/v1/research/deep", request_body, _deep_http_timeout())
     if ctx:
         await ctx.report_progress(progress=100, total=100, message="Recherche terminee")
     return deep_result(payload)
@@ -724,11 +782,27 @@ async def webtools_research_deep(
     )
 )
 async def webtools_research_deep_start(
-    topic: Annotated[str, Field(min_length=5, max_length=500, description="Sujet de la recherche approfondie")],
+    topic: Annotated[
+        str,
+        Field(min_length=5, max_length=4000, description="Sujet ou consigne detaillee de la recherche approfondie"),
+    ],
     max_sources_per_section: Annotated[
         int | None,
         Field(ge=1, le=20, description="Plafond de sources par section ; absent : selon la profondeur de la section"),
     ] = None,
+    language: Annotated[
+        str | None, Field(max_length=16, description="Langue du rapport, par exemple fr ou en (defaut : fr)")
+    ] = None,
+    sections: Annotated[
+        list[str] | None, Field(description="Titres imposes : exactement ces sections, dans cet ordre")
+    ] = None,
+    required_urls: Annotated[
+        list[str] | None, Field(description="Pages a lire obligatoirement ; un echec de lecture est signale")
+    ] = None,
+    only_domains: Annotated[
+        list[str] | None, Field(description="Seuls domaines autorises pour les sources")
+    ] = None,
+    excluded_domains: Annotated[list[str] | None, Field(description="Domaines exclus des sources")] = None,
 ) -> dict:
     """
     Démarre une recherche approfondie en tâche de fond et retourne
@@ -756,15 +830,16 @@ async def webtools_research_deep_start(
         "started_at": time.time(),
     }
     _persist_task(task_id)
-    handle = asyncio.create_task(
-        _run_research_deep_background(task_id, topic, max_sources_per_section)
+    request_body = _deep_request_body(
+        topic, max_sources_per_section, language, sections, required_urls, only_domains, excluded_domains
     )
+    handle = asyncio.create_task(_run_research_deep_background(task_id, request_body))
     _BACKGROUND.add(handle)
     handle.add_done_callback(_BACKGROUND.discard)
     return {
         "task_id": task_id,
         "status": "started",
-        "hint": "Interrogez webtools_research_deep_status avec ce task_id (généralement 30s à quelques minutes).",
+        "hint": "Interrogez webtools_research_deep_status avec ce task_id (plusieurs minutes, 20 au plus).",
     }
 
 

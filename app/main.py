@@ -17,6 +17,7 @@ from app.api.v1.endpoints import extract, vision, research_deep, search, researc
 
 from app.api.models import HealthResponse
 from app.api.auth import require_api_key, verify_auth_configuration
+from app.api.body_limit import BodySizeLimitMiddleware
 from app.core import build_info
 from app.core.browser.playwright_manager import (
     ensure_playwright_installed,
@@ -208,15 +209,7 @@ Guides : `README.md`, `DEEP_RESEARCH_ARCHITECTURE.md`, `docs/CONFIGURATION.md`.
 # tout usage legitime de cette API (extraction, recherche, vision).
 MAX_REQUEST_SIZE = 5 * 1024 * 1024  # 5 Mo
 
-@app.middleware("http")
-async def limit_request_size(request, call_next):
-    content_length = request.headers.get("content-length")
-    if content_length and int(content_length) > MAX_REQUEST_SIZE:
-        return JSONResponse(
-            status_code=413,
-            content={"detail": f"Requete trop volumineuse (max {MAX_REQUEST_SIZE // (1024*1024)} Mo)"}
-        )
-    return await call_next(request)
+app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_REQUEST_SIZE)
 
 # Configuration CORS. allow_credentials=False car ce service n'utilise
 # aucun cookie/session - allow_origins=["*"] avec credentials=True n'a pas

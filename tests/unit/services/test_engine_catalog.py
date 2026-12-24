@@ -320,9 +320,16 @@ def test_index_web_ne_touche_pas_les_autres_axes(web: EngineCatalog) -> None:
 
 
 def test_index_web_occupe_laisse_la_place_aux_libres(web: EngineCatalog) -> None:
-    """Un moteur a 8 s d'attente ne retarde pas une recherche servie par d'autres."""
-    waits = {"yahoo": 7.0}
+    """Un moteur a 20 s d'attente ne retarde pas une recherche servie par d'autres."""
+    waits = {"yahoo": 20.0}
     sel = web.cascade(per_axis=3, axes=["generaliste"], web=2, wait=lambda n: waits.get(n, 0.0))
     assert sel == ["wikipedia search", "naver", "seznam"]
     sel = web.cascade(per_axis=3, axes=["generaliste"], web=3, wait=lambda n: waits.get(n, 0.0))
     assert "yahoo" not in sel
+
+
+def test_trois_sections_simultanees_gardent_les_meilleurs_index(web: EngineCatalog) -> None:
+    """Attendre 8 s vaut mieux qu'une section servie par le seul index faible."""
+    waits = {"yahoo": 8.0, "naver": 8.0}
+    sel = web.cascade(per_axis=3, axes=["generaliste"], web=2, wait=lambda n: waits.get(n, 0.0))
+    assert sel == ["wikipedia search", "yahoo", "naver"]

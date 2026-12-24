@@ -110,7 +110,9 @@ WEB_INDEXES: List[str] = [
 ]
 ENCYCLOPEDIA = "wikipedia search"
 # Ecart d'attente au-dela duquel un index occupe cede sa place a un index libre.
-WEB_WAIT_TOLERANCE_S = 4.0
+# Deux creneaux de 4 s : trois sections simultanees gardent les meilleurs index.
+# A 4 s, deux sections sur trois etaient servies par seznam seul.
+WEB_WAIT_TOLERANCE_S = 8.0
 
 # Duree pendant laquelle un moteur en echec est ecarte avant reessai. Sans
 # rehabilitation, un incident passager l'eliminerait definitivement et le

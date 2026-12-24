@@ -309,8 +309,10 @@ def test_vision_plus_de_defaut_albert() -> None:
 def test_vision_sante_suit_la_configuration(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(vision.settings, "default_llm_api_key", "cle")
-    monkeypatch.setattr(vision.settings, "default_llm_base_url", "https://llm.test/api")
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "default_llm_api_key", "cle")
+    monkeypatch.setattr(settings, "default_llm_base_url", "https://llm.test/api")
     body = client.get("/api/v1/vision/health").json()
     assert body["base_url"] == "https://llm.test/api"
 

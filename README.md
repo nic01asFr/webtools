@@ -76,7 +76,8 @@ Erreurs HTTP : 400 (URL non publique), 501 (modèle sans vision),
 
 `query` (500 caractères au plus) est obligatoire. Optionnels :
 `max_results` (1 à 50, défaut 10), `language` (défaut `fr`), `categories`
-et `engines` (noms SearXNG). Réponse : `query`, `results` (`title`, `url`,
+et `engines` (noms SearXNG). Sans `categories` ni `engines`, la recherche
+interroge Wikipédia et trois index du web disponibles (`cascade_web_engines`). Réponse : `query`, `results` (`title`, `url`,
 `snippet` de 300 caractères au plus), `total`, `success`, `error`. Aucun
 appel LLM.
 
@@ -151,6 +152,9 @@ Outils : `webtools_extract`, `webtools_search`, `webtools_vision`,
 rapport), `webtools_research_deep_start` et `webtools_research_deep_status`
 (rapport en tâche de fond, état conservé sur disque, plafond de
 `MCP_MAX_CONCURRENT_DEEP` recherches simultanées).
+
+`webtools_extract` rend le texte par parties de 50 000 caractères au plus :
+`next_start` donne la position de la suite, à repasser dans `start`.
 
 Le serveur MCP et l'API tournent dans deux environnements Python distincts :
 le serveur MCP est un client HTTP de l'API et n'a besoin que de

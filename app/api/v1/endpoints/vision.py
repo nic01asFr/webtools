@@ -10,8 +10,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, status
 
 from app.api.models import VisionRequest, VisionResponse
-from app.core.config import settings
-from app.core.llm import get_llm_client
+from app.core.llm import get_llm_client, resolve_llm_config
 from app.core.llm.base import LLMClientError, LLMEmptyContentError, LLMTimeoutError
 from app.utils.url_safety import UnsafeURLError, assert_safe_url_async, safe_request_hooks
 
@@ -84,18 +83,19 @@ async def fetch_image_as_data_url(url: str) -> str | None:
 
 @router.get("/vision/health")
 async def vision_health():
-    """Verifie que la configuration LLM permet l'analyse d'images (sans appel au modele)."""
-    if not settings.default_llm_api_key:
-        return {
-            "vision": "unavailable",
-            "reason": "API key not configured"
-        }
+    """Verifie que le LLM configure accepte des images (sans appel au modele).
 
-    return {
-        "vision": "ok",
-        "model": settings.default_llm_model,
-        "base_url": settings.default_llm_base_url
-    }
+    Memes conditions que l'analyse elle-meme : une cle, et un client qui
+    declare la vision.
+    """
+    try:
+        client = await get_llm_client()
+    except ValueError:
+        return {"vision": "unavailable", "reason": MSG_NO_KEY}
+    if not client.supports_vision:
+        return {"vision": "unavailable", "reason": MSG_NO_VISION}
+    _provider, model, _key, base_url = resolve_llm_config()
+    return {"vision": "ok", "model": model, "base_url": base_url}
 
 
 @router.post("/vision", response_model=VisionResponse)

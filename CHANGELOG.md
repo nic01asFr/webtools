@@ -30,6 +30,10 @@
   rendu par `webtools_research_deep_status` au lieu d'être perdu.
 - L'API démarre avec un `.env` conforme à `.env.example` : les variables que
   `Settings` ne déclare pas (dont `WEBTOOLS_API_KEY`) la faisaient échouer.
+- La limite de 5 Mo par requête s'applique aussi aux envois en flux, sans
+  `Content-Length`, qui la contournaient.
+- `/vision/health` répond `unavailable` si le fournisseur configuré ne gère pas
+  les images ; il se fiait à la seule présence d'une clé.
 - `/research/quick` : pages extraites en parallèle, source en échec remplacée
   par le résultat suivant, page trop lente écartée et signalée
   (`delai_depasse`), réponse ou erreur 504 avant les 120 s du client MCP.
@@ -60,6 +64,19 @@
 - Pages d'une section lues ensemble (`extraction_parallel_pages`, 4), passages
   toujours rendus dans l'ordre des résultats. Recherches de complément des
   sections menées ensemble.
+
+### Serveur MCP
+
+- Consignes jusqu'à 4 000 caractères pour la recherche approfondie et 2 000 pour
+  la recherche rapide, comme l'API (500 auparavant).
+- Recherche approfondie : langue, sections imposées, pages obligatoires, domaines
+  autorisés ou exclus. Recherche rapide : nombre de sources. `/search` : langue.
+- `webtools_research_quick` rend les sources écartées, avec la raison, et la
+  vérification de la réponse.
+- `webtools_extract` rend 50 000 caractères au plus par appel, avec
+  `total_chars` et `next_start` pour lire la suite : une page de 850 000
+  caractères saturait l'agent appelant.
+- Une clé d'accès avec des accents donne un refus au lieu d'une erreur 500.
 
 ### Rapidité et mémoire
 
