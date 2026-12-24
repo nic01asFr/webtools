@@ -58,6 +58,12 @@ async def collect_section_data(
 
     extraction_semaphore = asyncio.Semaphore(_settings.max_concurrent_extractions)
 
+    def _embed_ahead(items: List[Dict]) -> None:
+        """Vecteurs des passages lus, calcules pendant que la collecte continue."""
+        ctx.embedding_cache.prefetch_later(
+            svc.llm_client, [i.get("content", "") for i in items if isinstance(i, dict)]
+        )
+
     async def _research_and_extract(section_name: str, section_config: Dict, pages: List[Dict]):
         logger.info(f"  📝 Section (recherche+extraction): {section_name}")
         section_data = await section_research_phase(
@@ -72,6 +78,7 @@ async def collect_section_data(
             svc, section_name=section_name, section_data=section_data, context=ctx, out=pages
         )
         logger.info(f"     ✓ {section_name}: {len(extracted_data)} contenus extraits")
+        _embed_ahead(extracted_data)
         return section_name, extracted_data
 
     # return_exceptions=True : sans lui, UNE section qui leve annule tout
@@ -277,5 +284,9 @@ async def collect_section_data(
     # Sources requises (V4-4) : candidates pour toutes les sections, apres le
     # complement pour ne pas fausser le decompte de sources de chaque section.
     add_required_chunks(ctx, extracted_by_section)
+
+    # Complements, sources requises, sections interrompues : ce qui manque
+    # encore est calcule pendant la redaction des premieres sections.
+    _embed_ahead([item for items in extracted_by_section.values() for item in items])
 
     return extracted_by_section

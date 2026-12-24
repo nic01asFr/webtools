@@ -41,6 +41,9 @@ dependencies = [
     "pydantic>=2.12",
     "pydantic-settings>=2.3.4",
 
+    # Similarites entre passages (app/research/vectors.py)
+    "numpy>=2.0",
+
     # Utilities
     "python-multipart>=0.0.6",
 

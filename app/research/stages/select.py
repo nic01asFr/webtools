@@ -4,9 +4,10 @@ import logging
 import re
 from typing import Dict, List, Optional
 
-from app.research.context import ExecutionContext, cosine_similarity
+from app.research.context import ExecutionContext
 from app.research.pipeline_config import PipelineConfig
 from app.research.stages.services import StageServices
+from app.research.vectors import cosine_to
 
 
 logger = logging.getLogger(__name__)
@@ -188,8 +189,8 @@ async def semantic_chunk_selection(
                 [query] + [item["content"] for item in valid_items],
             )
             query_vec = vectors[0]
-            for item, vec in zip(valid_items, vectors[1:]):
-                semantic_scores[id(item)] = cosine_similarity(query_vec, vec)
+            for item, score in zip(valid_items, cosine_to(query_vec, vectors[1:])):
+                semantic_scores[id(item)] = score
             logger.info(
                 f"  🧠 Scoring sémantique par embeddings : {len(semantic_scores)} chunks scorés"
             )

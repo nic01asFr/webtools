@@ -17,16 +17,6 @@ from app.research.pipeline_config import PipelineConfig
 logger = logging.getLogger(__name__)
 
 
-def cosine_similarity(a: list, b: list) -> float:
-    """Similarite cosinus entre deux vecteurs d'embedding (0-1)."""
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = sum(x * x for x in a) ** 0.5
-    norm_b = sum(y * y for y in b) ** 0.5
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-    return max(0.0, dot / (norm_a * norm_b))
-
-
 def extract_domain(url: str) -> str:
     """Domaine racine d'une URL, pour juger de l'independance de deux sources."""
     from urllib.parse import urlparse

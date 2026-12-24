@@ -105,9 +105,18 @@
   usuels ensemble et non l'un après l'autre.
 - Encodage des pages : l'UTF-8 valide prime sur un en-tête erroné.
 
+- **Recherche approfondie : croisement des sources calculé par numpy**, dans un
+  fil séparé et à résultat identique. En Python pur, il prenait jusqu'à 124 s
+  par section et figeait tout le service pendant ce temps ; le même calcul prend
+  désormais quelques secondes au plus.
+- Vecteurs des passages calculés pendant la collecte, sans attendre la
+  rédaction ; lots envoyés ensemble (3 au plus) au lieu de l'un après l'autre.
+  Un échec de ce calcul d'avance est noté (`selection.embeddings_avance_echec`)
+  et la rédaction refait la demande.
+
 ### Dépendances
 
-- 55 paquets au lieu de 144 dans `requirements.lock` ; torch et son index
+- 56 paquets au lieu de 144 dans `requirements.lock` ; torch et son index
   dédié ne sont plus nécessaires. `pip-audit` : 83 alertes avant, aucune après.
 - PDF lus par PDFium (`pypdfium2`) au lieu de `pdfplumber`, `pypdf` en repli.
   Sur 7 PDF des journaux de production : 2 à 23 fois plus rapide, 19 Mo contre

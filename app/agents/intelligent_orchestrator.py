@@ -131,6 +131,18 @@ class IntelligentOrchestrator:
         context: Optional[Dict[str, Any]],
         ctx: ExecutionContext,
     ) -> Dict[str, Any]:
+        """Deroule les etapes ; aucun calcul d'avance ne survit a la requete."""
+        try:
+            return await self._run_stages(query, context, ctx)
+        finally:
+            await ctx.embedding_cache.close()
+
+    async def _run_stages(
+        self,
+        query: str,
+        context: Optional[Dict[str, Any]],
+        ctx: ExecutionContext,
+    ) -> Dict[str, Any]:
         """
         Recherche intelligente adaptative - ARCHITECTURE REFONDÉE.
 

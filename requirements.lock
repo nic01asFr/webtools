@@ -82,6 +82,8 @@ lxml==6.1.3
     #   trafilatura
 lxml-html-clean==0.4.9
     # via lxml
+numpy==2.4.6
+    # via webtools-service (pyproject.toml)
 openai==1.109.1
     # via webtools-service (pyproject.toml)
 opentelemetry-api==1.45.2
