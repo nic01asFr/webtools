@@ -540,7 +540,9 @@ async def _run_research_deep_background(
         else:
             task["status"] = "failed"
             task["error"] = outcome["error"]
-            task["result"] = None
+            # Rapport partiel (delai global depasse, sections en echec) : garde
+            # et rendu par le statut, comme par l'outil bloquant.
+            task["result"] = outcome if "report_markdown" in outcome else None
     except asyncio.CancelledError:
         task["status"] = "interrupted"
         task["error"] = "Tache annulee"
@@ -782,7 +784,9 @@ async def webtools_research_deep_status(
     Vérifie l'état d'une recherche approfondie lancée en arrière-plan.
     Statuts : "running", "completed", "failed", "interrupted" (serveur relancé
     pendant l'exécution). Le résultat (même structure que
-    webtools_research_deep) est rendu une fois terminée.
+    webtools_research_deep) est rendu une fois terminée. Avec "failed", un
+    `result` présent contient un rapport partiel exploitable (délai dépassé
+    ou sections en échec) : `degraded` et `timed_out` disent pourquoi.
     """
     now = time.time()
     for tid in [
@@ -805,6 +809,8 @@ async def webtools_research_deep_status(
         out["result"] = task.get("result")
     else:
         out["error"] = task.get("error")
+        if task.get("result"):
+            out["result"] = task["result"]
     return out
 
 

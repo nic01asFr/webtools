@@ -283,6 +283,25 @@ async def test_tache_en_echec(api):
     assert out["status"] == "failed" and "500" in out["error"]
 
 
+async def test_rapport_partiel_rendu_par_le_statut(api):
+    # Delai global depasse : l'API rend success=false avec les sections deja
+    # redigees. L'outil bloquant les rend ; la tache de fond les jetait.
+    api["handler"] = lambda r: httpx.Response(
+        200,
+        json={**DEEP_PAYLOAD, "success": False, "error": "Delai global depasse", "timed_out": True},
+    )
+    started = await _fn(mcp_server.webtools_research_deep_start)(topic="Sujet test")
+    await asyncio.gather(*list(mcp_server._BACKGROUND))
+    out = await _fn(mcp_server.webtools_research_deep_status)(task_id=started["task_id"])
+    assert out["status"] == "failed" and out["error"] == "Delai global depasse"
+    assert "Texte A." in out["result"]["report_markdown"]
+    assert out["result"]["timed_out"] is True
+    # Le rapport survit a une relance du serveur MCP.
+    mcp_server.load_tasks()
+    out = await _fn(mcp_server.webtools_research_deep_status)(task_id=started["task_id"])
+    assert "Texte A." in out["result"]["report_markdown"]
+
+
 async def test_reprise_apres_redemarrage(api, monkeypatch):
     gate = asyncio.Event()
 
