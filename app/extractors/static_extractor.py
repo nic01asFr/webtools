@@ -9,6 +9,7 @@ import asyncio
 import codecs
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,6 +40,13 @@ _CHARSET = re.compile(rb"""charset\s*=\s*["']?\s*([A-Za-z0-9_:.-]+)""", re.IGNOR
 
 
 _XML_DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
+
+
+# lxml et trafilatura corrompent la memoire du processus quand plusieurs fils
+# analysent des pages en meme temps (mesure du 24/12/2026 : 3 essais sur 4
+# arretes net, "free(): invalid pointer"). Un seul fil, toujours le meme : une
+# page prend 0,05 s en mediane, et la boucle d'evenements reste libre.
+_html_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="html")
 
 
 def unwrap_dropped_inline(page_html: str) -> str:
@@ -90,7 +98,7 @@ class ParsedPage:
 
 def parse_html(page_html: str, url: str) -> ParsedPage:
     """Nettoyage par trafilatura : elimine navigation, publicite et pied de
-    page. Calcul pur : a appeler dans un thread."""
+    page. A appeler par `parse_page`, jamais directement depuis un fil."""
     import trafilatura
 
     content = trafilatura.extract(
@@ -106,6 +114,16 @@ def parse_html(page_html: str, url: str) -> ParsedPage:
     return ParsedPage(content, meta.title if meta else None, metadata)
 
 
+async def parse_page(page_html: str | bytes, url: str, content_type: str = "") -> ParsedPage:
+    """`parse_html` dans le fil reserve a l'analyse, une page a la fois."""
+
+    def run() -> ParsedPage:
+        text = decode_html(page_html, content_type) if isinstance(page_html, bytes) else page_html
+        return parse_html(text, url)
+
+    return await asyncio.get_running_loop().run_in_executor(_html_thread, run)
+
+
 async def extract_static(page: FetchedPage) -> WebResult | None:
     """Resultat du palier HTTP, ou None si la page est a lire au navigateur."""
     if page.status in FINAL_STATUSES:
@@ -114,9 +132,7 @@ async def extract_static(page: FetchedPage) -> WebResult | None:
         )
     if not page.is_text or page.status is None or page.status >= 400:
         return None
-    parsed = await asyncio.to_thread(
-        lambda: parse_html(decode_html(page.data, page.content_type), page.url)
-    )
+    parsed = await parse_page(page.data, page.url, page.content_type)
     if len(parsed.content) < MIN_STATIC_CHARS or block_reason(parsed.content):
         logger.info(f"Texte HTTP insuffisant ({len(parsed.content)} car.), navigateur pour {page.url}")
         return None

@@ -3,7 +3,6 @@ Extraction par le navigateur : pages dont le contenu depend de JavaScript, ou
 que leur site ne sert pas a un client HTTP.
 """
 
-import asyncio
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -14,7 +13,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeout
 from app.api.models import WebResult
 from app.core.browser.playwright_manager import ensure_playwright_installed, install_ssrf_route
 from app.core.browser.shared_browser import shared_browser
-from app.extractors.static_extractor import MIN_STATIC_CHARS, parse_html
+from app.extractors.static_extractor import MIN_STATIC_CHARS, parse_page
 from app.utils.block_page import block_reason
 from app.utils.url_safety import Resolver
 
@@ -141,7 +140,7 @@ class DirectExtractor(BaseExtractor):
 
         # La place du navigateur est rendue avant l'analyse du HTML.
         try:
-            parsed = await asyncio.to_thread(parse_html, page_html, url)
+            parsed = await parse_page(page_html, url)
         except Exception as e:  # noqa: BLE001 - page illisible : echec explicite
             logger.error(f"Analyse du HTML impossible pour {url}: {e}")
             return WebResult.from_error(url=url, error_message=f"Erreur lors de l'extraction: {e}")

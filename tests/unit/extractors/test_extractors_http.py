@@ -183,3 +183,47 @@ async def test_site_sans_connexion_distingue_d_un_site_lent(panne: Any, injoigna
         raise panne("panne", request=request)
 
     assert (await _fetch(handler)).unreachable is injoignable
+
+
+async def test_pages_analysees_l_une_apres_l_autre_dans_un_seul_fil(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """lxml et trafilatura corrompent la memoire du processus si plusieurs fils
+    analysent en meme temps : l'API s'est arretee net le 24/12/2026."""
+    import threading
+    import time
+
+    import trafilatura
+    from app.extractors.direct_extractor import DirectExtractor
+    from helpers_extractors import FakePage, page_factory_for
+
+    fils: set[int] = set()
+    actifs = pic = 0
+    verrou = threading.Lock()
+    extraire = trafilatura.extract
+
+    def observe(*args: Any, **kwargs: Any) -> Any:
+        nonlocal actifs, pic
+        with verrou:
+            actifs += 1
+            pic = max(pic, actifs)
+            fils.add(threading.get_ident())
+        time.sleep(0.02)
+        try:
+            return extraire(*args, **kwargs)
+        finally:
+            with verrou:
+                actifs -= 1
+
+    monkeypatch.setattr(trafilatura, "extract", observe)
+    page = await _fetch(_html(page_html()))
+    navigateur = page_factory_for(FakePage(html=page_html()))
+    resultats = await asyncio.gather(
+        *(extract_static(page) for _ in range(6)),
+        *(DirectExtractor().extract(URL, page_factory=navigateur, resolver=make_resolver())
+          for _ in range(3)),
+    )
+    assert all(r is not None and r.success for r in resultats)
+    assert pic == 1
+    assert len(fils) == 1
+    assert threading.get_ident() not in fils  # la boucle d'evenements reste libre
