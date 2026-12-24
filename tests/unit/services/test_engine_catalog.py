@@ -319,6 +319,19 @@ def test_index_web_ne_touche_pas_les_autres_axes(web: EngineCatalog) -> None:
     assert web.cascade(per_axis=3, axes=["academique"], web=3) == ["arxiv"]
 
 
+def test_axe_specialise_accompagne_d_un_index_web(web: EngineCatalog) -> None:
+    """Google Scholar, PubMed et les moteurs d'actualite refusent souvent : sans
+    index du web, la section n'avait qu'arxiv et crossref (24/12/2026)."""
+    assert web.cascade(per_axis=3, axes=["academique"], web=3, web_beside=1) == ["arxiv", "yahoo"]
+    web.mark_failure("arxiv")
+    assert web.cascade(per_axis=3, axes=["academique"], web=3, web_beside=1) == ["yahoo"]
+
+
+def test_tous_les_axes_ensemble_ne_repetent_pas_les_index(web: EngineCatalog) -> None:
+    sel = web.cascade(per_axis=3, web=3, web_beside=1)
+    assert len(sel) == len(set(sel)) == 5  # wikipedia search, trois index, arxiv
+
+
 def test_index_web_occupe_laisse_la_place_aux_libres(web: EngineCatalog) -> None:
     """Un moteur a 20 s d'attente ne retarde pas une recherche servie par d'autres."""
     waits = {"yahoo": 20.0}

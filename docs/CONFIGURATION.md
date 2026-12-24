@@ -79,7 +79,7 @@ périmé ou si un champ manque.
 |---|---|---|---|---|
 | `max_sources_per_section` | int \| None | `None` | `WEBTOOLS_PIPELINE_MAX_SOURCES_PER_SECTION` | Plafond de sources par section, pour la recherche et pour l'extraction (C20). None : plafond selon la profondeur de la section (3, 5 ou 8) et 5 pages extraites au plus. |
 
-### Budgets et seuils : 120 champs
+### Budgets et seuils : 121 champs
 
 #### Étape exploration
 
@@ -130,6 +130,7 @@ périmé ou si un champ manque.
 | `search_snippet_chars` | int | `300` | `WEBTOOLS_PIPELINE_SEARCH_SNIPPET_CHARS` | longueur de l'extrait gardee par resultat de section |
 | `cascade_engines_per_axis` | int | `3` | `WEBTOOLS_PIPELINE_CASCADE_ENGINES_PER_AXIS` | moteurs retenus par axe dans la cascade |
 | `cascade_web_engines` | int | `3` | `WEBTOOLS_PIPELINE_CASCADE_WEB_ENGINES` | index du web interroges sur l'axe generaliste, en plus de Wikipedia ; 0 : ordre de preference seul |
+| `cascade_web_engines_beside` | int | `1` | `WEBTOOLS_PIPELINE_CASCADE_WEB_ENGINES_BESIDE` | index du web ajoutes aux moteurs d'un axe specialise (academique, actualite, technique) ; 0 : moteurs de l'axe seuls |
 | `search_fallback_query_words` | int | `6` | `WEBTOOLS_PIPELINE_SEARCH_FALLBACK_QUERY_WORDS` | mots gardes par la requete raccourcie du dernier repli |
 | `complement_default_sources_per_section` | int | `2` | `WEBTOOLS_PIPELINE_COMPLEMENT_DEFAULT_SOURCES_PER_SECTION` | seuil de sources par section si le plan n'en donne pas |
 | `complement_depth_light_delta` | int | `-1` | `WEBTOOLS_PIPELINE_COMPLEMENT_DEPTH_LIGHT_DELTA` | ajustement du seuil de sources pour une section "light" |
@@ -246,7 +247,7 @@ périmé ou si un champ manque.
 | `enrichment_regenerate_temperature` | float | `0.1` | `WEBTOOLS_PIPELINE_ENRICHMENT_REGENERATE_TEMPERATURE` | temperature de la regeneration de section (v1 et v2) |
 | `deadline_cancel_grace_seconds` | float | `15.0` | `WEBTOOLS_PIPELINE_DEADLINE_CANCEL_GRACE_SECONDS` | attente maximale du nettoyage du pipeline annule avant le rapport partiel |
 
-Total : 148 champs, soit tous ceux de `PipelineConfig`.
+Total : 149 champs, soit tous ceux de `PipelineConfig`.
 
 <!-- FIN-GENERE -->
 

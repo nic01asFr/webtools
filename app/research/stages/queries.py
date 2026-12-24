@@ -47,6 +47,7 @@ async def cascade_engines(
     choice: Dict[str, Any] = {
         "per_axis": cfg.cascade_engines_per_axis,
         "web": cfg.cascade_web_engines,
+        "web_beside": cfg.cascade_web_engines_beside,
         "wait": SearXNGClient.engine_wait,
     }
     if not engine_catalog.available:

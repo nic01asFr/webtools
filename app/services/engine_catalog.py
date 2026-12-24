@@ -293,6 +293,7 @@ class EngineCatalog:
         per_axis: int = 3,
         axes: Optional[List[str]] = None,
         web: int = 0,
+        web_beside: int = 0,
         wait: Callable[[str], float] = lambda _name: 0.0,
     ) -> List[str]:
         """
@@ -309,6 +310,10 @@ class EngineCatalog:
         plus de l'encyclopedie (0 : ordre de preference seul). `wait` rend
         l'attente d'un moteur avant son prochain creneau : un index occupe
         cede sa place a un index libre.
+
+        `web_beside` : index du web ajoutes a un axe specialise demande seul.
+        Ses moteurs refusent souvent un client automatique (Google Scholar,
+        PubMed, Google News) : il ne restait parfois qu'arxiv et crossref.
         """
         if not self._loaded:
             return []
@@ -333,6 +338,8 @@ class EngineCatalog:
             else:
                 selected.extend(usable[:per_axis])
 
+        if web_beside > 0 and axes and DEFAULT_AXIS not in axes:
+            selected.extend(self._web_selection(web_beside, wait))
         return selected
 
 

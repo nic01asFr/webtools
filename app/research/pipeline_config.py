@@ -193,6 +193,7 @@ class PipelineConfig:
     search_snippet_chars: int = 300  # longueur de l'extrait gardee par resultat de section
     cascade_engines_per_axis: int = 3  # moteurs retenus par axe dans la cascade
     cascade_web_engines: int = 3  # index du web interroges sur l'axe generaliste, en plus de Wikipedia ; 0 : ordre de preference seul
+    cascade_web_engines_beside: int = 1  # index du web ajoutes aux moteurs d'un axe specialise (academique, actualite, technique) ; 0 : moteurs de l'axe seuls
     search_fallback_query_words: int = 6  # mots gardes par la requete raccourcie du dernier repli
     complement_default_sources_per_section: int = 2  # seuil de sources par section si le plan n'en donne pas
     complement_depth_light_delta: int = -1  # ajustement du seuil de sources pour une section "light"

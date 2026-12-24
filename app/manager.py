@@ -221,6 +221,10 @@ class ExtractorManager:
         except TimeoutError:
             return self._budget_error(url, budget)
 
+        if page.unreachable:
+            logger.info(f"Site injoignable, page non tentee au navigateur : {url}")
+            return WebResult.from_error(url=url, error_message="Site injoignable : connexion expirée")
+
         # PALIER PDF : un PDF n'est pas une page web, l'analyse du fichier est
         # la seule voie correcte et passe avant tout le reste.
         try:

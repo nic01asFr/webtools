@@ -172,3 +172,14 @@ async def test_pdf_precede_d_octets_parasites(content_type: str) -> None:
 async def test_page_html_citant_la_signature_pdf_reste_du_texte() -> None:
     page = await _fetch(_html("<p>Un PDF commence par %PDF-1.7</p>"))
     assert page.is_text and not page.is_pdf
+
+
+@pytest.mark.parametrize(
+    ("panne", "injoignable"),
+    [(httpx.ConnectTimeout, True), (httpx.ReadTimeout, False), (httpx.ConnectError, False)],
+)
+async def test_site_sans_connexion_distingue_d_un_site_lent(panne: Any, injoignable: bool) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise panne("panne", request=request)
+
+    assert (await _fetch(handler)).unreachable is injoignable

@@ -36,6 +36,10 @@
 - PDF dont la signature est précédée de quelques octets, comme la norme
   l'admet : reconnus au lieu d'être rejetés.
 - Page XHTML avec déclaration XML : les dates balisées `<time>` sont gardées.
+- Axes spécialisés (académique, actualité, technique) : un index du web
+  accompagne leurs moteurs (`cascade_web_engines_beside`), souvent refusés.
+- Site qui n'accepte pas la connexion : échec après 8 s, sans 37 s de
+  navigateur en plus.
 - Page de vérification CrowdSec (anses.fr) reconnue comme un refus du site : son
   texte passait pour une source.
 - `/vision/health` répond `unavailable` si le fournisseur configuré ne gère pas

@@ -511,3 +511,20 @@ def test_gestionnaire_partage_par_tous_les_endpoints() -> None:
     assert extract.manager is shared_manager
     assert research_quick.manager is shared_manager
     assert IntelligentOrchestrator(FakeLLM()).extractor_manager is shared_manager
+
+
+async def test_site_injoignable_non_retente_au_navigateur() -> None:
+    """Mesure du 24/12/2026 : 8 s en HTTP puis 37 s de navigateur par page d'un
+    site qui n'acceptait plus la connexion, pour le meme echec."""
+    manager = ExtractorManager(cache_ttl_seconds=300, enable_caching=True)
+
+    async def fetch(url: str, *, text_budget_s: float) -> FetchedPage:
+        return FetchedPage(url=url, error="ConnectTimeout: ", unreachable=True)
+
+    manager.fetch = fetch
+    manager.direct_extractor = FakeTier(ok(ARTICLE))
+    manager.rss_extractor = FakeTier()
+    result = await manager.extract(ARTICLE)
+    assert not result.success
+    assert "injoignable" in (result.error or "")
+    assert manager.direct_extractor.calls == manager.rss_extractor.calls == 0

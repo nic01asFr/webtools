@@ -58,6 +58,7 @@ class FetchedPage:
     content_type: str = ""
     data: bytes = b""
     error: str | None = None  # panne reseau
+    unreachable: bool = False  # aucune connexion : le navigateur n'en aurait pas non plus
     oversize_bytes: int | None = None  # taille recue ou annoncee, au-dela de la limite
 
     @property
@@ -123,6 +124,7 @@ async def fetch_page(
         logger.info(f"Lecture HTTP trop lente pour {url}")
     except httpx.HTTPError as e:
         page.data = b""
+        page.unreachable = isinstance(e, httpx.ConnectTimeout)
         page.error = f"{type(e).__name__}: {e}"
         logger.info(f"Lecture HTTP en echec pour {url}: {page.error}")
     return page

@@ -45,6 +45,7 @@ EXPECTED_DEFAULTS: dict[str, Any] = {
     "exploration_engines": "",
     "extraction_parallel_pages": 4,
     "cascade_web_engines": 3,
+    "cascade_web_engines_beside": 1,
     "exploration_snippet_chars": 200,
     "exploration_rich_min_sources": 6,
     "exploration_moderate_min_sources": 3,
