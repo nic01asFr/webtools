@@ -104,11 +104,10 @@
 - Flux RSS : ceux que la page déclare sont essayés d'abord, sinon les chemins
   usuels ensemble et non l'un après l'autre.
 - Encodage des pages : l'UTF-8 valide prime sur un en-tête erroné.
-
 - **Recherche approfondie : croisement des sources calculé par numpy**, dans un
   fil séparé et à résultat identique. En Python pur, il prenait jusqu'à 124 s
-  par section et figeait tout le service pendant ce temps ; le même calcul prend
-  désormais quelques secondes au plus.
+  par section et figeait tout le service pendant ce temps. Attente mesurée sur
+  8 recherches : 610 s avant, 9 s après.
 - Vecteurs des passages calculés pendant la collecte, sans attendre la
   rédaction ; lots envoyés ensemble (3 au plus) au lieu de l'un après l'autre.
   Un échec de ce calcul d'avance est noté (`selection.embeddings_avance_echec`)

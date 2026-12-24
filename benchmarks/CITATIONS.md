@@ -311,6 +311,57 @@ points par sujet.
   rendent visibles 44 échecs d'extraction par run qui ne laissaient aucune
   trace, et 10 compléments de collecte. Leur effet se mesure en direct.
 
+### Version 4.0.0 en direct (24 décembre 2026)
+
+`5c9757d` (nouveau) contre `0e43e51` (ancien, code d'API servi en
+production), collecte réelle, `qwen4-35b-moe`, juge `qwen3-8-27b`
+réétalonné le jour même. Ordre ancien, nouveau, nouveau, ancien ;
+2 répétitions en approfondie, 4 en rapide.
+
+| Mesure, somme des répétitions | Ancien | Nouveau |
+|---|---|---|
+| Approfondie : sections rédigées | 63 | 92 |
+| Approfondie : sections sans source | 34 | 5 |
+| Approfondie : rapports dégradés | 8 sur 16 | 0 sur 16 |
+| Approfondie : affirmations jugées | 1 045 | 2 432 |
+| Rapide : réponses exactes | 57 sur 64 | 61 sur 64 |
+
+| Écart nouveau moins ancien | Affirmations soutenues [IC95] | Phrases citées [IC95] |
+|---|---|---|
+| Approfondie | +4,2 points [−1,9 ; +9,4], 6 sujets sur 8 en hausse | +3,0 points [+0,7 ; +5,4] |
+| Rapide | +3,5 points [−4,1 ; +12,0], 5 en hausse, 4 en baisse | +9,1 points [+0,7 ; +17,8] |
+
+- Le gain établi est la couverture : plus de deux fois plus d'affirmations
+  sourcées, sans perte de fiabilité mesurable. La hausse du taux
+  d'affirmations soutenues reste dans le bruit (10 à 11 points par sujet
+  entre répétitions).
+- En rapide, la part de citations `soutenue` baisse (174 sur 217, puis 211
+  sur 296) : les phrases portent plus de citations (1,6 puis 2,0), dont
+  chacune ne couvre qu'une partie. Exactes ou partielles : 96,8 % puis 98,0 %.
+- `d02-microplastics` baisse sur les deux répétitions (79,5 puis 68,8 %) :
+  surtout des citations `partielle`, où le modèle ajoute un détail absent de
+  la page.
+- europepmc.org : la récupération par HTTP simple ne lit souvent que le menu
+  du site. Sur les 65 citations de `nouveau-1`, 35 sortent `non_soutenue` et
+  30 invérifiables, alors que le texte du pipeline en soutient 52. Sans ce
+  site, les taux par run sont de 84,8 et 86,9 % (ancien), 87,8 et 87,7 %
+  (nouveau). Défaut non corrigé.
+
+Durée, croisement par numpy et vecteurs calculés d'avance (`37db88a`) contre
+`5c9757d`, les deux versions servies en même temps sur les 8 sujets
+approfondis, une répétition, sans jugement de qualité :
+
+| | `5c9757d` | `37db88a` |
+|---|---|---|
+| Attente du croisement, total | 610 s (50 sections) | 9 s (47 sections) |
+| Attente du croisement, maximum | 77 s | 7 s |
+| Durée des 8 recherches, total | 3 087 s | 2 366 s |
+| Durée d'une recherche, médiane | 307 s | 259 s |
+
+La durée totale baisse sur 4 sujets sur 8 seulement : elle dépend surtout du
+modèle rédacteur, dont un appel prend de 5 à 35 s. Le croisement rend le même
+résultat (test d'équivalence contre l'ancien calcul).
+
 ### Défauts de l'instrument trouvés et corrigés pendant la mesure
 
 Chacun faussait le résultat et a son test :
